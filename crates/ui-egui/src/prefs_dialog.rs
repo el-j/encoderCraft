@@ -4,6 +4,7 @@ use egui::RichText;
 use encodercraft_engine::AppPreferences;
 use encodercraft_platform::{HardwareBackend, HardwareCapabilities};
 
+use crate::file_dialogs::{self, FileDialog, first};
 use crate::i18n::tl;
 use crate::icons;
 use crate::theme::Tokens;
@@ -249,10 +250,13 @@ pub fn render_prefs_dialog(
                                             .unwrap_or_else(|| tl!("Same as source directory").into());
                                         ui.label(RichText::new(path_str).color(tokens.text_secondary));
 
-                                        if ui.button(tl!("Browse…")).clicked()
-                                            && let Some(folder) = rfd::FileDialog::new().set_title(tl!("Select Default Output Directory")).pick_folder()
-                                        {
-                                            state.prefs.default_output_dir = Some(folder);
+                                        if ui.button(tl!("Browse…")).clicked() {
+                                            let dialog = FileDialog::folder().title(tl!("Select Default Output Directory"));
+                                            file_dialogs::ask(dialog, |app, paths| {
+                                                if let Some(folder) = first(paths) {
+                                                    app.prefs_state.prefs.default_output_dir = Some(folder);
+                                                }
+                                            });
                                         }
 
                                         if state.prefs.default_output_dir.is_some() && ui.small_button(tl!("Clear")).clicked() {

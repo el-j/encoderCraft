@@ -9,6 +9,7 @@
 pub mod app;
 pub mod commands;
 pub mod encoding_panel;
+pub mod file_dialogs;
 pub mod fonts;
 pub mod help;
 pub mod i18n;

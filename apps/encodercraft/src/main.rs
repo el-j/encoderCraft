@@ -25,9 +25,11 @@ struct DesktopApp {
 }
 
 impl eframe::App for DesktopApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.window.update(ui.ctx(), Some(&self.config_dir));
         self.inner.render(ui);
+        // The file dialog asked for in this frame shows after it, owned by the window (craft-dialogs).
+        self.inner.show_pending_dialogs(Some(&*frame));
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {

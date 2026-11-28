@@ -40,7 +40,8 @@ craft-mesh = { workspace = true }
 craft-svg = { workspace = true }
 egui = { workspace = true }
 chrono = { workspace = true }
-rfd = { workspace = true }
+craft-dialogs = { workspace = true }
+raw-window-handle = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
