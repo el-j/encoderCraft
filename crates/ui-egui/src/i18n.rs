@@ -22,11 +22,11 @@ include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 /// The `language` preference value that follows the operating system's language.
 pub const SYSTEM: &str = "auto";
 
-/// The embedded catalogs. English and every embedded language written left to right are offered: encoderCraft's layout
-/// is not mirrored for right-to-left languages yet. A locale is parsed on its first lookup.
+/// The embedded catalogs. English and every embedded language (including right-to-left
+/// languages) are offered. A locale is parsed on its first lookup.
 static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
     let mut offered = vec!["en"];
-    offered.extend(CRAFT_I18N.iter().map(|(code, ..)| *code).filter(|code| craft_i18n::direction(code) == Direction::Ltr));
+    offered.extend(CRAFT_I18N.iter().map(|(code, ..)| *code));
     let (i18n, problems) = I18n::new(CRAFT_I18N, &offered);
     for problem in problems {
         log::warn!("interface catalogs: {problem}");
@@ -47,13 +47,72 @@ macro_rules! tl {
 }
 pub(crate) use tl;
 
+/// Map legacy ISO 639-1 primary language subtags (`iw` → `he`, `ji` → `yi`, `in` → `id`)
+/// to their canonical equivalents while preserving script and region subtags.
+pub fn normalize_legacy_tag(tag: &str) -> String {
+    let trimmed = tag.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let base = trimmed.split(['.', '@']).next().unwrap_or(trimmed).replace('_', "-");
+    let mut parts = base.split('-').filter(|p| !p.is_empty());
+    let Some(first) = parts.next() else {
+        return String::new();
+    };
+    let mapped = match first.to_ascii_lowercase().as_str() {
+        "iw" => "he",
+        "ji" => "yi",
+        "in" => "id",
+        _ => first,
+    };
+    let rest: Vec<&str> = parts.collect();
+    if rest.is_empty() { mapped.to_owned() } else { format!("{mapped}-{}", rest.join("-")) }
+}
+
 /// The language the `language` preference asks for: [`SYSTEM`], or a code this build doesn't offer, follows the
 /// operating system's language (English when the system's isn't offered).
 pub fn resolve(preference: &str) -> Lang {
     match preference {
         SYSTEM => I18N.system_lang(),
-        code => I18N.from_code(code).unwrap_or_else(|| I18N.system_lang()),
+        code => {
+            if let Some(lang) = I18N.from_code(code) {
+                return lang;
+            }
+            let normalized = normalize_legacy_tag(code);
+            let mut candidate = normalized.as_str();
+            while !candidate.is_empty() {
+                if let Some(lang) = I18N.from_code(candidate) {
+                    return lang;
+                }
+                match candidate.rsplit_once('-') {
+                    Some((prefix, _)) => candidate = prefix,
+                    None => break,
+                }
+            }
+            I18N.system_lang()
+        }
     }
+}
+
+/// Whether `tag` names a right-to-left locale (ignoring BCP 47 `x-*` private-use tags).
+pub fn is_rtl_code(tag: &str) -> bool {
+    let trimmed = tag.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.is_empty() || lower.starts_with("x-") {
+        return false;
+    }
+    let normalized = normalize_legacy_tag(trimmed);
+    craft_i18n::direction(&normalized) == Direction::Rtl
+}
+
+/// Whether `lang` uses a right-to-left interface layout.
+pub fn is_rtl_lang(lang: Lang) -> bool {
+    craft_i18n::direction(code(lang)) == Direction::Rtl
+}
+
+/// Whether the active interface language uses a right-to-left layout.
+pub fn is_rtl() -> bool {
+    is_rtl_lang(current())
 }
 
 /// Draw the interface in `lang` from now on (on this thread).
@@ -139,6 +198,41 @@ mod tests {
         assert_eq!(offered.first().map(|(code, _)| *code), Some("en"), "English is always offered, first");
         for (code, _) in offered {
             assert_eq!(super::code(resolve(code)), code);
+        }
+    }
+
+    #[test]
+    fn rtl_direction_and_legacy_hebrew_aliases_normalize_cleanly() {
+        assert_eq!(normalize_legacy_tag("iw"), "he");
+        assert_eq!(normalize_legacy_tag("iw-IL"), "he-IL");
+        assert_eq!(normalize_legacy_tag("iw_IL.UTF-8"), "he-IL");
+        assert!(is_rtl_code("he"));
+        assert!(is_rtl_code("he-IL"));
+        assert!(is_rtl_code("iw"));
+        assert!(is_rtl_code("iw_IL.UTF-8"));
+        assert!(!is_rtl_code("en-US"));
+        assert!(!is_rtl_code("x-he"));
+        assert!(!is_rtl_code(""));
+        assert!(!is_rtl_lang(Lang::EN));
+
+        let offered = languages();
+        if offered.iter().any(|(c, _)| *c == "he") {
+            let he = resolve("he");
+            assert!(is_rtl_lang(he));
+            assert_eq!(resolve("iw"), he);
+            assert_eq!(resolve("iw-IL"), he);
+            assert_eq!(resolve("iw_IL.UTF-8"), he);
+            assert_eq!(name(he), "עברית");
+
+            let prev = current();
+            set_current(he);
+            let ctx = egui::Context::default();
+            crate::apply_theme(&ctx, &crate::Tokens::dark());
+            assert!(ctx.global_style().right_to_left, "Hebrew UI must enable right_to_left style");
+            set_current(Lang::EN);
+            crate::apply_theme(&ctx, &crate::Tokens::dark());
+            assert!(!ctx.global_style().right_to_left, "English UI must keep left-to-right style");
+            set_current(prev);
         }
     }
 }

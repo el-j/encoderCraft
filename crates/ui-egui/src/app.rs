@@ -205,7 +205,10 @@ impl EncoderCraftApp {
     /// Feeds craft-ui's frame input (the root values and the host for the interface language) before an egui frame
     /// begins, and queues the commands the in-window menus fired in the frame before.
     pub fn prepare_frame(&mut self, ctx: &egui::Context) {
-        let host = self.ui_host(crate::i18n::resolve(&self.prefs_state.prefs.language));
+        let lang = crate::i18n::resolve(&self.prefs_state.prefs.language);
+        crate::i18n::set_current(lang);
+        ctx.global_style_mut(|s| s.right_to_left = crate::i18n::is_rtl_lang(lang));
+        let host = self.ui_host(lang);
         let fired = crate::prepare_ui_frame_with_host(ctx, self.root_env(), Some(host));
         self.queue_menu_commands(fired);
     }

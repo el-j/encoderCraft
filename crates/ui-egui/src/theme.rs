@@ -279,6 +279,7 @@ pub fn apply_theme(ctx: &egui::Context, tokens: &Tokens) {
         s.spacing.button_padding = egui::vec2(8.0, 3.0);
         s.spacing.interact_size.y = 20.0;
         s.spacing.menu_margin = egui::Margin::symmetric(6, 4);
+        s.right_to_left = crate::i18n::is_rtl();
     });
 }
 

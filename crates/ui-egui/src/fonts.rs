@@ -72,9 +72,20 @@ mod tests {
     #[test]
     fn install_never_fails_without_system_fonts() {
         let ctx = Context::default();
-        for language in ["en", "ja", "not-a-language"] {
+        for language in ["en", "he", "ja", "not-a-language"] {
             install(&ctx, language);
+            let mut out = ctx.run_ui(Default::default(), |_| {});
+            out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn a_hebrew_interface_draws_hebrew_with_the_craft_faces() {
+        if !CRAFT_FONTS.iter().any(|face| face.has_script("Hebr")) {
+            return;
+        }
+        let sample = craft_ui::fonts::Sample::new("he", "hebrew", "עברית הוספת קובצי מדיה… העדפות");
+        craft_ui::fonts::assert_covers(&ui_fonts("he").stack(), [sample]);
     }
 
     #[test]
