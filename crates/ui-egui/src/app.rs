@@ -67,6 +67,8 @@ pub struct EncoderCraftApp {
     name_dialog: Option<crate::commands::AppCommand>,
     /// Set by the Quit command; the next frame asks the window to close.
     pub(crate) quit_requested: bool,
+    /// Answers later launches (their files, or a request to come forward) when the desktop app serves them.
+    pub(crate) instance: Option<crate::instance::Instance>,
     /// Help ▸ System Compatibility Report's window shows this report while it is set.
     system_report: Option<serde_json::Value>,
     /// Native file dialogs through craft-dialogs: asked for during a frame, shown after it, answered on a later one.
@@ -147,6 +149,7 @@ impl EncoderCraftApp {
             quit_requested: false,
             system_report: None,
             file_dialogs: crate::file_dialogs::FileDialogs::default(),
+            instance: None,
             log_reveal: None,
             #[cfg(target_os = "macos")]
             native_menu: None,
@@ -1135,6 +1138,7 @@ impl EncoderCraftApp {
         self.run_pending_menu_commands();
 
         let ctx = ui.ctx().clone();
+        self.answer_later_launches(&ctx);
         if self.prefs_state.shortcut_recording.is_none() {
             self.handle_workspace_shortcuts(&ctx);
             for cmd in self.workspace_shortcuts.triggered_commands(&ctx) {

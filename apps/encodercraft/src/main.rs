@@ -50,7 +50,7 @@ fn main() -> Result<(), eframe::Error> {
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "encodercraft {}\n\nUSAGE: encodercraft [--version] [--help] [--in-window-menus]\n\n  --in-window-menus  keep the menus in the window on macOS instead of the system menu bar\n\nFor headless use see encodercraft-cli.",
+            "encodercraft {}\n\nUSAGE: encodercraft [--version] [--help] [--in-window-menus] [FILE | FOLDER]...\n\n  --in-window-menus  keep the menus in the window on macOS instead of the system menu bar\n  FILE | FOLDER      media to add to the queue; an encoderCraft already running takes them instead\n\nFor headless use see encodercraft-cli.",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -58,6 +58,14 @@ fn main() -> Result<(), eframe::Error> {
     // Standard error and a log file in the settings folder (attached below), as the other Craft apps log.
     let logger = craft_platform::logs::install(craft_platform::logs::LogNames::new("encodercraft"));
     let in_window_menus = args.iter().any(|a| a == "--in-window-menus");
+    // Files and folders to add to the queue: every argument that isn't an option.
+    let files: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
+    // One encoderCraft per user: hand the files to the one already running (or only bring it forward) before this
+    // launch loads the queue journal that one owns.
+    if encodercraft_ui_egui::instance::hand_off(&files) {
+        log::info!("handed {} file(s) to the encoderCraft already running", files.len());
+        return Ok(());
+    }
 
     let app_dir = get_app_data_dir();
     let _ = std::fs::create_dir_all(&app_dir);
@@ -107,6 +115,8 @@ fn main() -> Result<(), eframe::Error> {
                 app = app.with_config_dir(config_dir).with_title_bar(title_bar);
                 app.prefs_state.prefs = prefs;
                 app.set_startup_update_check(true);
+                app.serve_later_launches(&cc.egui_ctx);
+                app.open_paths(files);
                 #[cfg(target_os = "macos")]
                 if !in_window_menus {
                     app.install_native_menu(&cc.egui_ctx);
