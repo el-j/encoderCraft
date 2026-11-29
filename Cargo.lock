@@ -1172,6 +1172,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-control-protocol"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=a4db799563c9ccd7217e1731ec34c58f6ba57248#a4db799563c9ccd7217e1731ec34c58f6ba57248"
+dependencies = [
+ "serde_json",
+ "subtle",
+]
+
+[[package]]
 name = "craft-dds"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=a4db799563c9ccd7217e1731ec34c58f6ba57248#a4db799563c9ccd7217e1731ec34c58f6ba57248"
@@ -2600,6 +2609,7 @@ dependencies = [
 name = "encodercraft-mcp"
 version = "0.1.0-beta.2"
 dependencies = [
+ "craft-control-protocol",
  "craft-mcp-server",
  "encodercraft-core",
  "encodercraft-demux",
@@ -2744,12 +2754,14 @@ dependencies = [
  "chrono",
  "craft-audio",
  "craft-behavior",
+ "craft-control-protocol",
  "craft-dialogs",
  "craft-fonts-build",
  "craft-host",
  "craft-i18n",
  "craft-ipc",
  "craft-keymap",
+ "craft-mcp-server",
  "craft-menu",
  "craft-mesh",
  "craft-platform",

@@ -50,11 +50,13 @@ fn main() -> Result<(), eframe::Error> {
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "encodercraft {}\n\nUSAGE: encodercraft [--version] [--help] [--in-window-menus] [FILE | FOLDER]...\n\n  --in-window-menus  keep the menus in the window on macOS instead of the system menu bar\n  FILE | FOLDER      media to add to the queue; an encoderCraft already running takes them instead\n\nFor headless use see encodercraft-cli.",
-            env!("CARGO_PKG_VERSION")
+            "encodercraft {}\n\nUSAGE: encodercraft [--version] [--help] [--in-window-menus] [--control <PORT>] [FILE | FOLDER]...\n\n  --in-window-menus  keep the menus in the window on macOS instead of the system menu bar\n  --control <PORT>   let `encodercraft-cli mcp --bridge 127.0.0.1:<PORT>` drive this window; needs a 64-hex-character\n                     session token in {}\n  FILE | FOLDER      media to add to the queue; an encoderCraft already running takes them instead\n\nFor headless use see encodercraft-cli.",
+            env!("CARGO_PKG_VERSION"),
+            encodercraft_ui_egui::control::TOKEN_VAR
         );
         return Ok(());
     }
+    let control = control_port(&args).map_err(|error| eframe::Error::AppCreation(error.into()))?;
     // Standard error and a log file in the settings folder (attached below), as the other Craft apps log.
     let logger = craft_platform::logs::install(craft_platform::logs::LogNames::new("encodercraft"));
     let in_window_menus = args.iter().any(|a| a == "--in-window-menus");
@@ -68,21 +70,26 @@ fn main() -> Result<(), eframe::Error> {
             },
         )
         .collect();
-    // Elect exactly one owner before either process loads the shared queue journal.
-    let instance_lease = match encodercraft_ui_egui::instance::elect(&files) {
-        Ok(encodercraft_ui_egui::instance::Election::Primary(lease)) => lease,
-        Ok(encodercraft_ui_egui::instance::Election::HandedOff) => {
-            log::info!("handed {} file(s) to the encoderCraft already running", files.len());
-            return Ok(());
+    // Elect exactly one owner before either process loads the shared queue journal, unless an explicit
+    // `--control` launch opens its own controlled window.
+    let instance_lease = if control.is_none() {
+        match encodercraft_ui_egui::instance::elect(&files) {
+            Ok(encodercraft_ui_egui::instance::Election::Primary(lease)) => Some(lease),
+            Ok(encodercraft_ui_egui::instance::Election::HandedOff) => {
+                log::info!("handed {} file(s) to the encoderCraft already running", files.len());
+                return Ok(());
+            }
+            Ok(encodercraft_ui_egui::instance::Election::Busy) => {
+                log::error!("another encoderCraft instance is still starting but could not receive this launch");
+                return Ok(());
+            }
+            Err(error) => {
+                log::error!("could not reserve the encoderCraft instance: {error}");
+                return Ok(());
+            }
         }
-        Ok(encodercraft_ui_egui::instance::Election::Busy) => {
-            log::error!("another encoderCraft instance is still starting but could not receive this launch");
-            return Ok(());
-        }
-        Err(error) => {
-            log::error!("could not reserve the encoderCraft instance: {error}");
-            return Ok(());
-        }
+    } else {
+        None
     };
 
     let app_dir = get_app_data_dir();
@@ -133,7 +140,9 @@ fn main() -> Result<(), eframe::Error> {
                 app = app.with_config_dir(config_dir).with_title_bar(title_bar);
                 app.prefs_state.prefs = prefs;
                 app.set_startup_update_check(true);
-                app.serve_later_launches(&cc.egui_ctx, instance_lease);
+                if let Some(lease) = instance_lease {
+                    app.serve_later_launches(&cc.egui_ctx, lease);
+                }
                 app.open_paths(files);
                 #[cfg(target_os = "macos")]
                 if !in_window_menus {
@@ -141,6 +150,10 @@ fn main() -> Result<(), eframe::Error> {
                 }
                 #[cfg(not(target_os = "macos"))]
                 let _ = (&cc, in_window_menus);
+                if let Some(port) = control {
+                    // A failure is logged and shown in the status bar; the window opens all the same.
+                    let _ = app.start_control(&cc.egui_ctx, port);
+                }
 
                 Ok(Box::new(DesktopApp {
                     inner: app,
@@ -157,6 +170,18 @@ fn main() -> Result<(), eframe::Error> {
         log::error!("the window stopped after an internal error");
         Err(eframe::Error::AppCreation("internal error in the window system".into()))
     })
+}
+
+/// The control channel's port when the command line asks for one (`--control <PORT>`).
+fn control_port(args: &[String]) -> Result<Option<u16>, String> {
+    let Some(at) = args.iter().position(|arg| arg == "--control") else {
+        return Ok(None);
+    };
+    args.get(at + 1)
+        .and_then(|port| port.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .map(Some)
+        .ok_or_else(|| "--control needs a port number (1 to 65535)".to_owned())
 }
 
 fn get_app_data_dir() -> PathBuf {
