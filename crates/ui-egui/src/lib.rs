@@ -44,7 +44,9 @@ pub use watch_panel::{WatchPanelState, render_watch_panel};
 
 /// Installs the `craft-ui` runtime onto `ctx` (idempotent if already installed).
 pub fn install_ui_runtime(ctx: &egui::Context) {
-    let spec = craft_ui::InstallSpec::new(craft_host::target::ShellInfo::default(), std::sync::Arc::new(craft_window::system::NoWindows));
+    let shell = craft_host::target::ShellInfo::default()
+        .window(craft_host::target::WindowInfo::new(craft_host::target::WindowKind::Main).chrome(craft_host::target::WindowChrome::Integrated));
+    let spec = craft_ui::InstallSpec::new(shell, std::sync::Arc::new(craft_window::system::NoWindows));
     let _ = craft_ui::install(ctx, spec);
 }
 
