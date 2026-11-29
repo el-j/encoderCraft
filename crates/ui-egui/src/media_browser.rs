@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use egui::{RichText, Ui, Vec2};
 
+use crate::i18n::tl;
 use crate::icons::{self, Icon};
 use crate::media_model::{BoundedCache, BrowserModel, Entry, EntryKind, SortBy, THUMB_CACHE_CAPACITY, standard_locations};
 use crate::preview_decoder::{PreviewDecoder, PreviewEvent};
@@ -294,7 +295,12 @@ fn tree_item(ui: &mut Ui, label: &str, path: &Path, is_active: bool, tokens: &To
         let (rect, _) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), egui::Sense::hover());
         icons::paint(ui.painter(), rect, Icon::Folder, if is_active { tokens.accent_primary } else { tokens.text_dim });
         let text_color = if is_active { tokens.accent_primary } else { tokens.text_primary };
-        let resp = ui.add(egui::Label::new(RichText::new(label).small().color(text_color)).sense(egui::Sense::click()));
+        // A user folder's name ("Home", "Desktop", …) and a drive's ("Drive C:") in the interface language.
+        let shown = match label.strip_prefix("Drive ") {
+            Some(drive) => crate::i18n::fill("Drive {name}", &[("name", drive)]),
+            None => tl!(label).to_owned(),
+        };
+        let resp = ui.add(egui::Label::new(RichText::new(shown).small().color(text_color)).sense(egui::Sense::click()));
         if resp.on_hover_text(path.display().to_string()).clicked() {
             clicked = true;
         }
@@ -306,13 +312,13 @@ fn render_sidebar(ui: &mut Ui, state: &mut MediaBrowserState, tokens: &Tokens) {
     ui.push_id("media_browser_sidebar_inner", |ui| {
         egui::ScrollArea::vertical().id_salt("media_browser_sidebar_scroll").auto_shrink([false, false]).show(ui, |ui| {
             // 1. Favorites Group
-            collapsible_tree_header(ui, "Favorites", &mut state.tree_state.favorites_expanded, tokens);
+            collapsible_tree_header(ui, tl!("Favorites"), &mut state.tree_state.favorites_expanded, tokens);
             if state.tree_state.favorites_expanded {
                 let favs = state.model.favorites.clone();
                 if favs.is_empty() {
                     ui.horizontal(|ui| {
                         ui.add_space(14.0);
-                        ui.label(RichText::new("None yet").small().color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("None yet")).small().color(tokens.text_dim));
                     });
                 } else {
                     for f in favs {
@@ -338,7 +344,7 @@ fn render_sidebar(ui: &mut Ui, state: &mut MediaBrowserState, tokens: &Tokens) {
                                 navigate_to = Some(f.clone());
                             }
                             resp.context_menu(|ui| {
-                                if ui.button("Remove from Favorites").clicked() {
+                                if ui.button(tl!("Remove from Favorites")).clicked() {
                                     remove_fav = true;
                                     ui.close();
                                 }
@@ -357,7 +363,7 @@ fn render_sidebar(ui: &mut Ui, state: &mut MediaBrowserState, tokens: &Tokens) {
             ui.add_space(6.0);
 
             // 2. Local Storage / User Folders Group
-            collapsible_tree_header(ui, "Local Storage", &mut state.tree_state.user_folders_expanded, tokens);
+            collapsible_tree_header(ui, tl!("Local Storage"), &mut state.tree_state.user_folders_expanded, tokens);
             if state.tree_state.user_folders_expanded {
                 let mut navigate_to = None;
                 for (label, p) in state.locations.clone() {
@@ -376,7 +382,7 @@ fn render_sidebar(ui: &mut Ui, state: &mut MediaBrowserState, tokens: &Tokens) {
             ui.add_space(6.0);
 
             // 3. Drives & Volumes Group
-            collapsible_tree_header(ui, "Drives & Volumes", &mut state.tree_state.drives_expanded, tokens);
+            collapsible_tree_header(ui, tl!("Drives & Volumes"), &mut state.tree_state.drives_expanded, tokens);
             if state.tree_state.drives_expanded {
                 let mut navigate_to = None;
                 for (label, p) in state.locations.clone() {
@@ -414,62 +420,61 @@ pub fn render_media_browser(
     // 1. Top Navigation & Filter Bar
     ui.horizontal(|ui| {
         ui.add_enabled_ui(state.model.can_back(), |ui| {
-            if ui.button("<").on_hover_text("Back").clicked() {
+            if ui.button("<").on_hover_text(tl!("Back")).clicked() {
                 state.model.back();
                 state.path_input = state.model.location().display().to_string();
             }
         });
         ui.add_enabled_ui(state.model.can_forward(), |ui| {
-            if ui.button(">").on_hover_text("Forward").clicked() {
+            if ui.button(">").on_hover_text(tl!("Forward")).clicked() {
                 state.model.forward();
                 state.path_input = state.model.location().display().to_string();
             }
         });
-        if ui.button("^").on_hover_text("Parent folder").clicked() {
+        if ui.button("^").on_hover_text(tl!("Parent folder")).clicked() {
             state.model.up();
             state.path_input = state.model.location().display().to_string();
         }
 
-        let loc = ui.add(egui::TextEdit::singleline(&mut state.path_input).desired_width(180.0).hint_text("Location"));
+        let loc = ui.add(egui::TextEdit::singleline(&mut state.path_input).desired_width(180.0).hint_text(tl!("Location")));
         if loc.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             let p = PathBuf::from(state.path_input.trim());
             state.go(p);
         }
-        if icons::small_button(ui, Icon::Reset, tokens, "Refresh").clicked() {
+        if icons::small_button(ui, Icon::Reset, tokens, tl!("Refresh")).clicked() {
             state.model.refresh();
         }
 
         ui.separator();
 
-        ui.add(egui::TextEdit::singleline(&mut state.model.search).hint_text("Search").desired_width(110.0));
-        egui::ComboBox::from_id_salt("media-kind").selected_text(state.model.kind_filter.map(EntryKind::label).unwrap_or("All types")).show_ui(
-            ui,
-            |ui| {
-                ui.selectable_value(&mut state.model.kind_filter, None, "All types");
+        ui.add(egui::TextEdit::singleline(&mut state.model.search).hint_text(tl!("Search")).desired_width(110.0));
+        egui::ComboBox::from_id_salt("media-kind")
+            .selected_text(state.model.kind_filter.map(|kind| tl!(kind.label())).unwrap_or(tl!("All types")))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut state.model.kind_filter, None, tl!("All types"));
                 for k in [EntryKind::Video, EntryKind::Audio, EntryKind::Image, EntryKind::Spatial3D, EntryKind::Vector, EntryKind::Document] {
-                    ui.selectable_value(&mut state.model.kind_filter, Some(k), k.label());
+                    ui.selectable_value(&mut state.model.kind_filter, Some(k), tl!(k.label()));
                 }
-            },
-        );
-        ui.checkbox(&mut state.model.show_hidden, "Hidden");
+            });
+        ui.checkbox(&mut state.model.show_hidden, tl!("Hidden"));
 
-        if ui.button("+ New Folder").on_hover_text("Create a new folder in this directory").clicked() {
+        if ui.button(tl!("+ New Folder")).on_hover_text(tl!("Create a new folder in this directory")).clicked() {
             state.creating_folder = true;
             state.new_folder_input = "New Folder".to_string();
         }
     });
 
     if state.creating_folder {
-        egui::Window::new("Create New Folder").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
+        egui::Window::new(tl!("Create New Folder")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
             ui.ctx(),
             |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Folder Name:");
+                    ui.label(tl!("Folder Name:"));
                     ui.text_edit_singleline(&mut state.new_folder_input);
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Create").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if ui.button(tl!("Create")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         let name = state.new_folder_input.trim();
                         if !name.is_empty() {
                             let new_dir = state.model.location().join(name);
@@ -479,13 +484,13 @@ pub fn render_media_browser(
                                     state.model.refresh();
                                 }
                                 Err(e) => {
-                                    state.model.error = Some(format!("Failed to create folder: {e}"));
+                                    state.model.error = Some(crate::i18n::fill("Failed to create folder: {error}", &[("error", &e.to_string())]));
                                     state.creating_folder = false;
                                 }
                             }
                         }
                     }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    if ui.button(tl!("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         state.creating_folder = false;
                     }
                 });
@@ -496,21 +501,24 @@ pub fn render_media_browser(
     if let Some((target_path, mut target_name)) = state.rename_target.clone() {
         let mut close = false;
         let mut commit = false;
-        egui::Window::new("Rename Item").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ui.ctx(), |ui| {
-            ui.horizontal(|ui| {
-                ui.label("New Name:");
-                ui.text_edit_singleline(&mut target_name);
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("Rename").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    commit = true;
-                }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    close = true;
-                }
-            });
-        });
+        egui::Window::new(tl!("Rename Item")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
+            ui.ctx(),
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tl!("New Name:"));
+                    ui.text_edit_singleline(&mut target_name);
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button(tl!("Rename")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        commit = true;
+                    }
+                    if ui.button(tl!("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        close = true;
+                    }
+                });
+            },
+        );
         if commit {
             let trimmed = target_name.trim();
             if !trimmed.is_empty() {
@@ -522,7 +530,7 @@ pub fn render_media_browser(
                             state.model.refresh();
                         }
                         Err(e) => {
-                            state.model.error = Some(format!("Rename failed: {e}"));
+                            state.model.error = Some(crate::i18n::fill("Rename failed: {error}", &[("error", &e.to_string())]));
                             state.rename_target = None;
                         }
                     }
@@ -563,7 +571,7 @@ pub fn render_media_browser(
                     ui.label(RichText::new(err).color(tokens.status_failed));
                 }
                 if state.model.truncated() {
-                    ui.label(RichText::new("Showing the first 20000 items of this folder").small().color(tokens.text_dim));
+                    ui.label(RichText::new(tl!("Showing the first 20000 items of this folder")).small().color(tokens.text_dim));
                 }
 
                 match state.view {
@@ -577,32 +585,30 @@ pub fn render_media_browser(
     // 3. Bottom Status & View Toolbar
     ui.separator();
     ui.horizontal(|ui| {
-        let count_text = if entries.is_empty() {
-            "0 items".to_string()
-        } else if !state.selected_paths.is_empty() {
-            format!("{} item{} ({} selected)", entries.len(), if entries.len() == 1 { "" } else { "s" }, state.selected_paths.len())
-        } else if state.selected.is_some() {
-            format!("{} item{} (1 selected)", entries.len(), if entries.len() == 1 { "" } else { "s" })
+        let items = crate::i18n::plural(entries.len() as u64, "{n} item", "{n} items");
+        let selected = if !state.selected_paths.is_empty() { state.selected_paths.len() } else { usize::from(state.selected.is_some()) };
+        let count_text = if entries.is_empty() || selected == 0 {
+            items
         } else {
-            format!("{} item{}", entries.len(), if entries.len() == 1 { "" } else { "s" })
+            crate::i18n::fill("{items} ({selected} selected)", &[("items", &items), ("selected", &selected.to_string())])
         };
         ui.label(RichText::new(count_text).small().color(tokens.text_dim));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if state.view == BrowserView::Thumbnails {
                 ui.add(egui::Slider::new(&mut state.thumb_size, 48.0..=220.0).show_value(false));
-                ui.label(RichText::new("Zoom").small().color(tokens.text_dim));
+                ui.label(RichText::new(tl!("Zoom")).small().color(tokens.text_dim));
             }
 
             ui.separator();
 
             let grid_active = state.view == BrowserView::Thumbnails;
-            if icons::button(ui, Icon::GridView, 14.0, grid_active, tokens, "Thumbnail View").clicked() {
+            if icons::button(ui, Icon::GridView, 14.0, grid_active, tokens, tl!("Thumbnail View")).clicked() {
                 state.view = BrowserView::Thumbnails;
             }
 
             let list_active = state.view == BrowserView::List;
-            if icons::button(ui, Icon::ListView, 14.0, list_active, tokens, "List View").clicked() {
+            if icons::button(ui, Icon::ListView, 14.0, list_active, tokens, tl!("List View")).clicked() {
                 state.view = BrowserView::List;
             }
         });
@@ -642,18 +648,23 @@ fn entry_menu(
                     match commands.dispatch(queue_mgr, "media.open_folder", serde_json::json!({ "path": e.path.clone() })) {
                         Ok(value) => match value.get("path").and_then(serde_json::Value::as_str) {
                             Some(path) => state.go(PathBuf::from(path)),
-                            None => state.model.error = Some("Open Folder returned no folder path.".into()),
+                            None => state.model.error = Some(tl!("Open Folder returned no folder path.").into()),
                         },
-                        Err(error) => state.model.error = Some(format!("Open Folder failed: {error}")),
+                        Err(error) => state.model.error = Some(crate::i18n::fill("Open Folder failed: {error}", &[("error", &error.to_string())])),
                     }
                 }
                 crate::commands::AppCommand::ToggleMediaFavorite => {
                     match commands.dispatch(queue_mgr, "media.toggle_favorite", serde_json::json!({ "path": e.path.clone() })) {
                         Ok(value) => match serde_json::from_value(value) {
                             Ok(favorites) => state.model.favorites = favorites,
-                            Err(error) => state.model.error = Some(format!("Favorite Folder returned invalid data: {error}")),
+                            Err(error) => {
+                                state.model.error =
+                                    Some(crate::i18n::fill("Favorite Folder returned invalid data: {error}", &[("error", &error.to_string())]))
+                            }
                         },
-                        Err(error) => state.model.error = Some(format!("Favorite Folder failed: {error}")),
+                        Err(error) => {
+                            state.model.error = Some(crate::i18n::fill("Favorite Folder failed: {error}", &[("error", &error.to_string())]))
+                        }
                     }
                 }
                 _ => {}
@@ -663,21 +674,21 @@ fn entry_menu(
     }
 
     ui.separator();
-    if ui.button("Rename... (F2)").clicked() {
+    if ui.button(tl!("Rename… (F2)")).clicked() {
         state.rename_target = Some((e.path.clone(), e.name.clone()));
         ui.close();
     }
     if let Some(parent) = state.model.location().parent() {
         let dest = parent.join(&e.name);
-        if ui.button("Move to Parent Folder").clicked() {
+        if ui.button(tl!("Move to Parent Folder")).clicked() {
             match std::fs::rename(&e.path, &dest) {
                 Ok(()) => state.model.refresh(),
-                Err(err) => state.model.error = Some(format!("Move failed: {err}")),
+                Err(err) => state.model.error = Some(crate::i18n::fill("Move failed: {error}", &[("error", &err.to_string())])),
             }
             ui.close();
         }
     }
-    if ui.button("New Folder...").clicked() {
+    if ui.button(tl!("New Folder…")).clicked() {
         state.creating_folder = true;
         state.new_folder_input = "New Folder".to_string();
         ui.close();
@@ -693,12 +704,12 @@ fn activate(state: &mut MediaBrowserState, e: &Entry, to_add: &mut Vec<PathBuf>)
 }
 
 fn media_column_picker(ui: &mut Ui, settings: &mut MediaBrowserColumnSettings) {
-    ui.label(RichText::new("Media Browser Columns").strong());
+    ui.label(RichText::new(tl!("Media Browser Columns")).strong());
     ui.separator();
     for (id, label) in MEDIA_COLUMNS {
         let is_name = id == "name";
         let mut shown = settings.visible.iter().any(|v| v == id);
-        let resp = ui.add_enabled(!is_name, egui::Checkbox::new(&mut shown, label));
+        let resp = ui.add_enabled(!is_name, egui::Checkbox::new(&mut shown, tl!(label)));
         if resp.changed() {
             if shown {
                 if !settings.visible.iter().any(|v| v == id) {
@@ -710,7 +721,7 @@ fn media_column_picker(ui: &mut Ui, settings: &mut MediaBrowserColumnSettings) {
         }
     }
     ui.separator();
-    if ui.button("Reset to Default").clicked() {
+    if ui.button(tl!("Reset to Default")).clicked() {
         *settings = MediaBrowserColumnSettings::default();
         ui.close();
     }
@@ -723,8 +734,9 @@ fn media_column_header(ui: &mut Ui, label: &str, sort_by: SortBy, model: &mut Br
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(*width, 20.0), egui::Sense::click());
     let mut header_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     header_ui.set_clip_rect(rect);
-    header_ui
-        .add(egui::Label::new(RichText::new(format!("{label}{arrow}")).small().strong().color(tokens.text_primary)).selectable(false).truncate());
+    header_ui.add(
+        egui::Label::new(RichText::new(format!("{}{arrow}", tl!(label))).small().strong().color(tokens.text_primary)).selectable(false).truncate(),
+    );
     if resp.clicked() {
         model.descending = model.sort == sort_by && !model.descending;
         model.sort = sort_by;
@@ -837,7 +849,7 @@ fn list_view(
                         let mut cell_ui =
                             ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
                         cell_ui.set_clip_rect(rect);
-                        cell_ui.add(egui::Label::new(RichText::new(e.kind.label()).small().color(tokens.text_dim)).truncate());
+                        cell_ui.add(egui::Label::new(RichText::new(tl!(e.kind.label())).small().color(tokens.text_dim)).truncate());
                     }
 
                     // Size
@@ -958,7 +970,7 @@ fn thumbnail_view(
                             painter.text(
                                 egui::pos2(img_rect.center().x, img_rect.max.y - 10.0),
                                 egui::Align2::CENTER_CENTER,
-                                "Folder",
+                                tl!("Folder"),
                                 egui::FontId::proportional(10.0),
                                 tokens.text_dim,
                             );
@@ -997,7 +1009,7 @@ fn thumbnail_view(
                             painter.text(
                                 egui::pos2(img_rect.center().x, img_rect.max.y - 10.0),
                                 egui::Align2::CENTER_CENTER,
-                                e.kind.label(),
+                                tl!(e.kind.label()),
                                 egui::FontId::proportional(10.0),
                                 tokens.text_dim,
                             );

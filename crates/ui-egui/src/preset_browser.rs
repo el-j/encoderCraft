@@ -8,6 +8,7 @@ use encodercraft_engine::{QueueManager, cmd::CommandRegistry};
 use encodercraft_presets::catalog::{self, PresetRow, SortColumn};
 use encodercraft_presets::{EncodingPreset, PresetCategory};
 
+use crate::i18n::tl;
 use crate::icons;
 use crate::theme::Tokens;
 
@@ -23,8 +24,8 @@ pub fn human_video_codec_name(codec: Option<&str>) -> &'static str {
         Some("dnxhd" | "dnxhr") => "Avid DNxHD / DNxHR",
         Some("mjpeg") => "Motion JPEG",
         Some("rawvideo" | "uncompressed") => "Uncompressed",
-        Some(_) => "Custom Codec",
-        None => "Match Source",
+        Some(_) => tl!("Custom Codec"),
+        None => tl!("Match Source"),
     }
 }
 
@@ -38,8 +39,8 @@ pub fn human_audio_codec_name(codec: Option<&str>) -> &'static str {
         Some("vorbis" | "ogg") => "Ogg Vorbis",
         Some("opus") => "Opus",
         Some("ac3") => "Dolby Digital (AC-3)",
-        Some(_) => "Custom Audio",
-        None => "Match Source",
+        Some(_) => tl!("Custom Audio"),
+        None => tl!("Match Source"),
     }
 }
 
@@ -116,17 +117,18 @@ pub fn render_preset_browser(
         ui.horizontal(|ui| {
             icons::icon_label(ui, icons::Icon::Search, 14.0, tokens.text_dim);
             let search_width = (ui.available_width() - 170.0).max(120.0);
-            ui.add(egui::TextEdit::singleline(&mut state.search_query).desired_width(search_width).hint_text("Search presets..."));
+            ui.add(egui::TextEdit::singleline(&mut state.search_query).desired_width(search_width).hint_text(tl!("Search presets…")));
 
             let can_apply = state.selected_preset.is_some() && !selected_job_ids.is_empty();
             ui.add_enabled_ui(can_apply, |ui| {
-                if icons::button_with_label(ui, icons::Icon::Check, "Apply", false, tokens, "Apply selected preset to queue (double-click)").clicked()
+                if icons::button_with_label(ui, icons::Icon::Check, tl!("Apply"), false, tokens, tl!("Apply selected preset to queue (double-click)"))
+                    .clicked()
                 {
                     chosen_command = Some(crate::commands::AppCommand::ApplyPreset);
                 }
             });
 
-            if icons::button_with_label(ui, icons::Icon::Plus, "New", false, tokens, "Create custom encoding preset").clicked() {
+            if icons::button_with_label(ui, icons::Icon::Plus, tl!("New"), false, tokens, tl!("Create custom encoding preset")).clicked() {
                 chosen_command = Some(crate::commands::AppCommand::CreatePreset);
             }
         });
@@ -135,15 +137,17 @@ pub fn render_preset_browser(
 
         // --- 2. Secondary Action Bar (Import / Export / Delete) ---
         ui.horizontal(|ui| {
-            if ui.button("Import...").on_hover_text("Import an encoderCraft preset bundle (.json)").clicked() {
+            if ui.button(tl!("Import…")).on_hover_text(tl!("Import an encoderCraft preset bundle (.json)")).clicked() {
                 chosen_command = Some(crate::commands::AppCommand::ImportPresets);
             }
-            if ui.button("Export...").on_hover_text("Export user presets as an encoderCraft preset bundle").clicked() {
+            if ui.button(tl!("Export…")).on_hover_text(tl!("Export user presets as an encoderCraft preset bundle")).clicked() {
                 chosen_command = Some(crate::commands::AppCommand::ExportPresets);
             }
             let deletable = state.selected_preset.as_ref().is_some_and(|preset| preset.category == PresetCategory::Custom);
-            let delete_label = crate::commands::AppCommand::DeletePreset.info().map_or("Delete Preset", |info| info.label);
-            if ui.add_enabled(deletable, egui::Button::new(delete_label)).on_hover_text("Delete the selected user preset").clicked() {
+            let delete_label = crate::commands::AppCommand::DeletePreset
+                .info()
+                .map_or_else(|| tl!("Delete Preset").to_owned(), |info| crate::i18n::command_label(info.id, info.label));
+            if ui.add_enabled(deletable, egui::Button::new(delete_label)).on_hover_text(tl!("Delete the selected user preset")).clicked() {
                 chosen_command = Some(crate::commands::AppCommand::DeletePreset);
             }
         });
@@ -159,12 +163,12 @@ pub fn render_preset_browser(
             Ok(value) => match serde_json::from_value(value) {
                 Ok(presets) => presets,
                 Err(error) => {
-                    state.status = Some(format!("Preset list returned invalid data: {error}"));
+                    state.status = Some(crate::i18n::fill("Preset list returned invalid data: {error}", &[("error", &error.to_string())]));
                     Vec::new()
                 }
             },
             Err(error) => {
-                state.status = Some(format!("Could not list presets: {error}"));
+                state.status = Some(crate::i18n::fill("Could not list presets: {error}", &[("error", &error.to_string())]));
                 Vec::new()
             }
         };
@@ -191,7 +195,7 @@ pub fn render_preset_browser(
 
                     if table.is_empty() {
                         ui.add_space(16.0);
-                        ui.label(RichText::new("No matching presets found.").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("No matching presets found.")).color(tokens.text_dim));
                     } else {
                         for row in &table {
                             let Some(preset) = presets.iter().find(|p| p.name == row.name) else { continue };
@@ -209,7 +213,7 @@ pub fn render_preset_browser(
 
                     ui.horizontal(|ui| {
                         let chevron = if is_user_expanded { icons::Icon::ChevronDown } else { icons::Icon::ChevronRight };
-                        if icons::button(ui, chevron, 16.0, false, tokens, "Toggle User Presets").clicked() {
+                        if icons::button(ui, chevron, 16.0, false, tokens, tl!("Toggle User Presets")).clicked() {
                             if is_user_expanded {
                                 state.expanded_groups.remove(user_group_name);
                             } else {
@@ -217,7 +221,7 @@ pub fn render_preset_browser(
                             }
                         }
                         icons::icon_label(ui, icons::Icon::Folder, 14.0, tokens.accent_primary);
-                        ui.label(RichText::new(format!("{user_group_name} ({})", user_presets.len())).strong());
+                        ui.label(RichText::new(format!("{} ({})", tl!(user_group_name), user_presets.len())).strong());
                     });
 
                     if is_user_expanded {
@@ -225,7 +229,9 @@ pub fn render_preset_browser(
                             ui.horizontal(|ui| {
                                 ui.add_space(24.0);
                                 ui.label(
-                                    RichText::new("(No user presets created yet. Click 'New' above to create one.)").small().color(tokens.text_dim),
+                                    RichText::new(tl!("(No user presets created yet. Click 'New' above to create one.)"))
+                                        .small()
+                                        .color(tokens.text_dim),
                                 );
                             });
                         } else {
@@ -249,7 +255,7 @@ pub fn render_preset_browser(
 
                     ui.horizontal(|ui| {
                         let chevron = if is_sys_expanded { icons::Icon::ChevronDown } else { icons::Icon::ChevronRight };
-                        if icons::button(ui, chevron, 16.0, false, tokens, "Toggle System Presets").clicked() {
+                        if icons::button(ui, chevron, 16.0, false, tokens, tl!("Toggle System Presets")).clicked() {
                             if is_sys_expanded {
                                 state.expanded_groups.remove(sys_group_name);
                             } else {
@@ -257,7 +263,7 @@ pub fn render_preset_browser(
                             }
                         }
                         icons::icon_label(ui, icons::Icon::Folder, 14.0, tokens.text_dim);
-                        ui.label(RichText::new(format!("{sys_group_name} ({})", system_presets.len())).strong());
+                        ui.label(RichText::new(format!("{} ({})", tl!(sys_group_name), system_presets.len())).strong());
                     });
 
                     if is_sys_expanded {
@@ -272,7 +278,7 @@ pub fn render_preset_browser(
                             ui.horizontal(|ui| {
                                 ui.add_space(18.0);
                                 let chevron = if is_cat_expanded { icons::Icon::ChevronDown } else { icons::Icon::ChevronRight };
-                                if icons::button(ui, chevron, 14.0, false, tokens, "Toggle category").clicked() {
+                                if icons::button(ui, chevron, 14.0, false, tokens, tl!("Toggle category")).clicked() {
                                     if is_cat_expanded {
                                         state.expanded_groups.remove(cat_name);
                                     } else {
@@ -280,7 +286,7 @@ pub fn render_preset_browser(
                                     }
                                 }
                                 icons::icon_label(ui, icons::Icon::Preset, 13.0, tokens.text_dim);
-                                ui.label(RichText::new(format!("{cat_name} ({})", cat_presets.len())).small().color(tokens.text_secondary));
+                                ui.label(RichText::new(format!("{} ({})", tl!(cat_name), cat_presets.len())).small().color(tokens.text_secondary));
                             });
 
                             if is_cat_expanded {
@@ -312,20 +318,20 @@ pub fn render_preset_browser(
                     ui.label(RichText::new(&preset.description).small().color(tokens.text_dim));
 
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Container:").small().color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Container:")).small().color(tokens.text_dim));
                         ui.label(RichText::new(preset.container.display_name()).small());
                     });
 
                     if let Some(ref v) = preset.video {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Video:").small().color(tokens.text_dim));
+                            ui.label(RichText::new(tl!("Video:")).small().color(tokens.text_dim));
                             ui.label(RichText::new(human_video_codec_name(Some(&v.codec))).small());
                         });
                     }
 
                     if let Some(ref a) = preset.audio {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Audio:").small().color(tokens.text_dim));
+                            ui.label(RichText::new(tl!("Audio:")).small().color(tokens.text_dim));
                             ui.label(RichText::new(human_audio_codec_name(Some(&a.codec))).small());
                         });
                     }
@@ -339,9 +345,9 @@ pub fn render_preset_browser(
                         let any_doc =
                             selected_job_ids.iter().any(|id| get_job_stream_kind(id, queue_mgr).is_some_and(|k| k.is_document() || k.is_vector()));
                         if any_audio && preset.video.is_some() {
-                            Some("Cannot apply video presets to audio-only files (MP3/WAV/FLAC)")
+                            Some(tl!("Cannot apply video presets to audio-only files (MP3/WAV/FLAC)"))
                         } else if any_doc && preset.video.is_some() {
-                            Some("Cannot apply video presets to Document / Vector files without rasterization")
+                            Some(tl!("Cannot apply video presets to Document / Vector files without rasterization"))
                         } else {
                             None
                         }
@@ -353,7 +359,11 @@ pub fn render_preset_browser(
                     if let Some(warn_text) = incompatible_warning {
                         ui.horizontal(|ui| {
                             icons::icon_label(ui, icons::Icon::Info, 13.0, tokens.status_failed);
-                            ui.label(RichText::new(format!("Format Guard: {warn_text}")).small().color(tokens.status_failed));
+                            ui.label(
+                                RichText::new(crate::i18n::fill("Format Guard: {warning}", &[("warning", warn_text)]))
+                                    .small()
+                                    .color(tokens.status_failed),
+                            );
                         });
                         ui.add_space(2.0);
                     }
@@ -364,13 +374,13 @@ pub fn render_preset_browser(
                             let apply_btn = icons::button_with_label(
                                 ui,
                                 icons::Icon::Check,
-                                crate::commands::AppCommand::ApplyPreset.info().map_or("Apply Preset", |info| info.label),
+                                crate::commands::AppCommand::ApplyPreset.info().map_or(tl!("Apply Preset"), |info| info.label),
                                 false,
                                 tokens,
                                 if is_incompatible {
-                                    "Disabled: Preset is incompatible with source media stream type"
+                                    tl!("Disabled: Preset is incompatible with source media stream type")
                                 } else {
-                                    "Replace target preset on selected job(s)"
+                                    tl!("Replace target preset on selected job(s)")
                                 },
                             );
                             if apply_btn.clicked() {
@@ -380,13 +390,13 @@ pub fn render_preset_browser(
                             let add_target_btn = icons::button_with_label(
                                 ui,
                                 icons::Icon::Plus,
-                                crate::commands::AppCommand::AddPresetTarget.info().map_or("Add Preset as Output", |info| info.label),
+                                crate::commands::AppCommand::AddPresetTarget.info().map_or(tl!("Add Preset as Output"), |info| info.label),
                                 false,
                                 tokens,
                                 if is_incompatible {
-                                    "Disabled: Preset is incompatible with source media stream type"
+                                    tl!("Disabled: Preset is incompatible with source media stream type")
                                 } else {
-                                    "Add this preset as an additional output target on selected job(s)"
+                                    tl!("Add this preset as an additional output target on selected job(s)")
                                 },
                             );
                             if add_target_btn.clicked() {
@@ -469,7 +479,7 @@ fn render_preset_table_header(ui: &mut Ui, state: &mut PresetBrowserState, token
                 (true, false) => " ▲",
                 _ => "",
             };
-            let name_label = format!("Preset Name{arrow_name}");
+            let name_label = format!("{}{arrow_name}", tl!("Preset Name"));
             let name_clicked = render_resizable_preset_header(ui, "name", &mut name_w, tokens, |ui, _| {
                 ui.add(egui::Button::new(RichText::new(&name_label).small().strong()).frame(false)).clicked()
             });
@@ -486,7 +496,7 @@ fn render_preset_table_header(ui: &mut Ui, state: &mut PresetBrowserState, token
                 (true, false) => " ▲",
                 _ => "",
             };
-            let fmt_label = format!("Format{arrow_fmt}");
+            let fmt_label = format!("{}{arrow_fmt}", tl!("Format"));
             let fmt_clicked = render_resizable_preset_header(ui, "format", &mut state.column_settings.format, tokens, |ui, _| {
                 ui.add(egui::Button::new(RichText::new(&fmt_label).small().strong()).frame(false)).clicked()
             });
@@ -500,7 +510,7 @@ fn render_preset_table_header(ui: &mut Ui, state: &mut PresetBrowserState, token
                 (true, false) => " ▲",
                 _ => "",
             };
-            let size_label = format!("Frame Size{arrow_size}");
+            let size_label = format!("{}{arrow_size}", tl!("Frame Size"));
             let size_clicked = render_resizable_preset_header(ui, "size", &mut state.column_settings.frame_size, tokens, |ui, _| {
                 ui.add(egui::Button::new(RichText::new(&size_label).small().strong()).frame(false)).clicked()
             });
@@ -514,7 +524,7 @@ fn render_preset_table_header(ui: &mut Ui, state: &mut PresetBrowserState, token
                 (true, false) => " ▲",
                 _ => "",
             };
-            let rate_label = format!("Frame Rate{arrow_rate}");
+            let rate_label = format!("{}{arrow_rate}", tl!("Frame Rate"));
             let rate_clicked = render_resizable_preset_header(ui, "rate", &mut state.column_settings.frame_rate, tokens, |ui, _| {
                 ui.add(egui::Button::new(RichText::new(&rate_label).small().strong()).frame(false)).clicked()
             });
@@ -528,7 +538,7 @@ fn render_preset_table_header(ui: &mut Ui, state: &mut PresetBrowserState, token
                 (true, false) => " ▲",
                 _ => "",
             };
-            let target_label = format!("Target Rate{arrow_target}");
+            let target_label = format!("{}{arrow_target}", tl!("Target Rate"));
             let target_clicked = render_resizable_preset_header(ui, "target", &mut state.column_settings.target_rate, tokens, |ui, _| {
                 ui.add(egui::Button::new(RichText::new(&target_label).small().strong()).frame(false)).clicked()
             });
