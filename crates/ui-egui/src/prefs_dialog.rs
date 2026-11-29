@@ -153,7 +153,29 @@ pub fn render_prefs_dialog(
             ui.heading(RichText::new(tl!("encoderCraft Preferences")).size(16.0));
             ui.add_space(8.0);
 
-            let available_h = (ui.available_height() - 48.0).max(260.0);
+            // The actions take the bottom of the window and the categories and page the rest, so the page is sized
+            // from the height it really has. Sized from the window's height minus a guess at the actions' height, it
+            // outgrew the window by a little every frame, and the window grew with it (#407).
+            egui::Panel::bottom("prefs_dialog_actions").frame(egui::Frame::NONE).show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(tl!("Reset to Defaults")).clicked() {
+                    state.prefs = AppPreferences::default();
+                    *on_theme_change = Some(state.prefs.theme.clone());
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(tl!("Done")).clicked() {
+                        close_requested = true;
+                    }
+                });
+            });
+            });
+
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let available_h = ui.available_height().max(260.0);
 
             ui.horizontal(|ui| {
                 // Left sidebar: categories
@@ -422,22 +444,6 @@ pub fn render_prefs_dialog(
                     });
             });
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(6.0);
-
-            // Actions
-            ui.horizontal(|ui| {
-                if ui.button(tl!("Reset to Defaults")).clicked() {
-                    state.prefs = AppPreferences::default();
-                    *on_theme_change = Some(state.prefs.theme.clone());
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(tl!("Done")).clicked() {
-                        close_requested = true;
-                    }
-                });
             });
         });
 
@@ -544,5 +550,40 @@ mod tests {
             HardwareCapabilities::default()
         });
         assert_eq!(calls, 2);
+    }
+    /// The window, drawn frame after frame and across its pages, keeps the size it settled at: sized from its own
+    /// height minus a guess at the actions' height, the page outgrew it by 2 points a frame and it grew with it (#407).
+    #[test]
+    fn the_window_keeps_its_size_from_frame_to_frame() {
+        let ctx = egui::Context::default();
+        let mut state = PrefsDialogState { is_open: true, ..PrefsDialogState::default() };
+        let mut shortcuts = crate::settings::WorkspaceShortcuts::default();
+        let tokens = Tokens::dark();
+        let mut theme_change = None;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let window = |ctx: &egui::Context| {
+            ctx.memory(|m| {
+                m.areas()
+                    .visible_layer_ids()
+                    .into_iter()
+                    .filter(|layer| layer.order == egui::Order::Middle)
+                    .filter_map(|layer| m.area_rect(layer.id))
+                    .max_by(|a, b| a.area().total_cmp(&b.area()))
+            })
+        };
+        let mut sizes = Vec::new();
+        for category in [PrefsCategory::General, PrefsCategory::Shortcuts, PrefsCategory::CodecProviders, PrefsCategory::General] {
+            state.selected_category = category;
+            for _ in 0..5 {
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut frame = ctx.run_ui(input, |ui| render_prefs_dialog(ui.ctx(), &mut state, &mut shortcuts, &tokens, &mut theme_change));
+                frame.textures_delta.clear();
+                sizes.push(window(&ctx).map(|rect| rect.size()));
+            }
+        }
+        // The first frames lay the window out; from then on its size must not change.
+        let settled = sizes.get(2).copied().flatten();
+        assert!(settled.is_some(), "the window is drawn");
+        assert!(sizes.iter().skip(2).all(|size| *size == settled), "the window changed size: {sizes:?}");
     }
 }
