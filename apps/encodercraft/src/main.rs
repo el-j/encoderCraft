@@ -59,13 +59,31 @@ fn main() -> Result<(), eframe::Error> {
     let logger = craft_platform::logs::install(craft_platform::logs::LogNames::new("encodercraft"));
     let in_window_menus = args.iter().any(|a| a == "--in-window-menus");
     // Files and folders to add to the queue: every argument that isn't an option.
-    let files: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with('-')).map(PathBuf::from).collect();
-    // One encoderCraft per user: hand the files to the one already running (or only bring it forward) before this
-    // launch loads the queue journal that one owns.
-    if encodercraft_ui_egui::instance::hand_off(&files) {
-        log::info!("handed {} file(s) to the encoderCraft already running", files.len());
-        return Ok(());
-    }
+    let files: Vec<PathBuf> = args
+        .iter()
+        .enumerate()
+        .filter_map(
+            |(index, arg)| {
+                if arg.starts_with('-') || (index > 0 && args[index - 1] == "--control") { None } else { Some(PathBuf::from(arg)) }
+            },
+        )
+        .collect();
+    // Elect exactly one owner before either process loads the shared queue journal.
+    let instance_lease = match encodercraft_ui_egui::instance::elect(&files) {
+        Ok(encodercraft_ui_egui::instance::Election::Primary(lease)) => lease,
+        Ok(encodercraft_ui_egui::instance::Election::HandedOff) => {
+            log::info!("handed {} file(s) to the encoderCraft already running", files.len());
+            return Ok(());
+        }
+        Ok(encodercraft_ui_egui::instance::Election::Busy) => {
+            log::error!("another encoderCraft instance is still starting but could not receive this launch");
+            return Ok(());
+        }
+        Err(error) => {
+            log::error!("could not reserve the encoderCraft instance: {error}");
+            return Ok(());
+        }
+    };
 
     let app_dir = get_app_data_dir();
     let _ = std::fs::create_dir_all(&app_dir);
@@ -115,7 +133,7 @@ fn main() -> Result<(), eframe::Error> {
                 app = app.with_config_dir(config_dir).with_title_bar(title_bar);
                 app.prefs_state.prefs = prefs;
                 app.set_startup_update_check(true);
-                app.serve_later_launches(&cc.egui_ctx);
+                app.serve_later_launches(&cc.egui_ctx, instance_lease);
                 app.open_paths(files);
                 #[cfg(target_os = "macos")]
                 if !in_window_menus {

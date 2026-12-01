@@ -14,9 +14,11 @@
 //! On Windows the system may flash the taskbar button instead of raising the window: the launch doesn't pass its
 //! right to take the foreground, which needs a platform call encoderCraft doesn't make yet.
 
+use std::fs::{File, OpenOptions};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use craft_ipc::client::Client;
 use craft_ipc::server::{Activate, Activation, ControlSink, FrameOpen, Frames, Server, ServerConfig};
@@ -25,21 +27,80 @@ use serde_json::{Value, json};
 
 /// encoderCraft's name in the instance records.
 const APP: &str = "encodercraft";
+const STARTUP_WAIT: Duration = Duration::from_secs(10);
+const STARTUP_RETRY: Duration = Duration::from_millis(50);
+
+/// Exclusive ownership of encoderCraft's queue journal, acquired before the journal is loaded.
+#[derive(Debug)]
+pub struct InstanceLease {
+    dir: RuntimeDir,
+    _lock: File,
+}
+
+/// The result of competing to become the desktop's only instance.
+#[derive(Debug)]
+pub enum Election {
+    Primary(InstanceLease),
+    HandedOff,
+    Busy,
+}
+
+/// Elects one desktop instance before it loads shared persistent state.
+///
+/// A process that loses the lock waits for the winner to publish its craft-ipc server, then hands
+/// off to it. It never opens the queue journal while another process owns the singleton lock.
+pub fn elect(paths: &[PathBuf]) -> Result<Election, LinkError> {
+    let dir = RuntimeDir::resolve()?;
+    if hand_off_in(&dir, paths, std::process::id()) {
+        return Ok(Election::HandedOff);
+    }
+    elect_in(dir, paths, std::process::id())
+}
+
+fn elect_in(dir: RuntimeDir, paths: &[PathBuf], own: u32) -> Result<Election, LinkError> {
+    let deadline = Instant::now() + STARTUP_WAIT;
+    loop {
+        match try_claim(&dir)? {
+            Some(lease) => return Ok(Election::Primary(lease)),
+            None => {
+                if hand_off_in(&dir, paths, own) {
+                    return Ok(Election::HandedOff);
+                }
+                if Instant::now() >= deadline {
+                    return Ok(Election::Busy);
+                }
+                std::thread::sleep(STARTUP_RETRY);
+            }
+        }
+    }
+}
+
+fn try_claim(dir: &RuntimeDir) -> Result<Option<InstanceLease>, LinkError> {
+    let path = dir.path().join(format!("{APP}.singleton.lock"));
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options.open(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(InstanceLease { dir: dir.clone(), _lock: lock })),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(LinkError::from(error)),
+    }
+}
 
 /// What a later launch asked of the running encoderCraft: its window forward, and the files it named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Request {
     pub(crate) paths: Vec<PathBuf>,
-}
-
-/// From `main`, before the queue is loaded: hands `paths` (or, with none, only the request to come forward) to an
-/// encoderCraft already running. Whether one took them: this launch then ends.
-#[must_use]
-pub fn hand_off(paths: &[PathBuf]) -> bool {
-    let Ok(dir) = RuntimeDir::resolve() else {
-        return false;
-    };
-    hand_off_in(&dir, paths, std::process::id())
 }
 
 /// [`hand_off`] with the records of `dir`, from the process `own`, which never hands off to itself.
@@ -64,35 +125,29 @@ fn hand_off_in(dir: &RuntimeDir, paths: &[PathBuf], own: u32) -> bool {
 pub(crate) struct Instance {
     server: Option<Server>,
     requests: Receiver<Request>,
+    _lease: InstanceLease,
 }
 
 impl Instance {
     /// Starts answering later launches; `None` when the system has no place for it (the log says why).
-    fn serve(ctx: &egui::Context) -> Option<Self> {
-        let dir = RuntimeDir::resolve().map_err(|error| log::warn!("no instance folder, so later launches open their own window: {error}")).ok()?;
-        Self::serve_in(dir, ctx)
+    fn serve(lease: InstanceLease, ctx: &egui::Context) -> Option<Self> {
+        Self::serve_in(lease, ctx).map_err(|error| log::warn!("later launches open their own window: {error}")).ok()
     }
 
     /// [`Self::serve`] with the records in `dir`.
-    fn serve_in(dir: RuntimeDir, ctx: &egui::Context) -> Option<Self> {
+    fn serve_in(lease: InstanceLease, ctx: &egui::Context) -> Result<Self, LinkError> {
         let (sender, requests) = channel();
         let config = ServerConfig {
             app: APP.to_owned(),
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
             instance: None,
-            runtime: Some(dir),
+            runtime: Some(lease.dir.clone()),
             tcp_port: None,
             sink: Arc::new(OnlyActivate),
             activate: Arc::new(Inbox { sender: Mutex::new(sender), ctx: ctx.clone() }),
             frames: Arc::new(NoFrames),
         };
-        match Server::start(config) {
-            Ok(server) => Some(Self { server: Some(server), requests }),
-            Err(error) => {
-                log::warn!("later launches open their own window: {error}");
-                None
-            }
-        }
+        Server::start(config).map(|server| Self { server: Some(server), requests, _lease: lease })
     }
 
     /// The requests that came since the last pass.
@@ -111,8 +166,8 @@ impl Drop for Instance {
 
 impl crate::EncoderCraftApp {
     /// From the desktop app's start: answers later launches from now on. Tests and embedders never call it.
-    pub fn serve_later_launches(&mut self, ctx: &egui::Context) {
-        self.instance = Instance::serve(ctx);
+    pub fn serve_later_launches(&mut self, ctx: &egui::Context, lease: InstanceLease) {
+        self.instance = Instance::serve(lease, ctx);
     }
 
     /// Adds files and folders to the queue as Add Media does: the files a launch named, or a later launch handed over.
@@ -210,7 +265,10 @@ mod tests {
     /// whole test: its pipe is named after this process.
     #[test]
     fn a_later_launch_hands_its_files_to_the_running_encodercraft() {
-        let folder = std::env::temp_dir().join(format!("encodercraft-instance-{}", std::process::id()));
+        #[cfg(unix)]
+        let folder = PathBuf::from("/tmp").join(format!("ec-instance-{}", std::process::id()));
+        #[cfg(not(unix))]
+        let folder = std::env::temp_dir().join(format!("ec-instance-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         // craft-ipc makes the runtime folder itself, not its parent.
         std::fs::create_dir_all(&folder).unwrap();
@@ -220,8 +278,11 @@ mod tests {
 
         assert!(!hand_off_in(&dir, std::slice::from_ref(&clip), later), "nobody is running yet");
 
+        let Election::Primary(lease) = elect_in(dir.clone(), &[], std::process::id().wrapping_add(2)).unwrap() else {
+            panic!("test should own the first instance");
+        };
         let ctx = egui::Context::default();
-        let instance = Instance::serve_in(dir.clone(), &ctx).unwrap();
+        let instance = Instance::serve_in(lease, &ctx).unwrap();
         let folder_of_clips = folder.join("Clips");
         assert!(hand_off_in(&dir, &[clip.clone(), folder_of_clips.clone()], later));
         assert_eq!(requests(&instance), [Request { paths: vec![clip.clone(), folder_of_clips] }]);
@@ -238,6 +299,22 @@ mod tests {
 
         drop(instance);
         assert!(!hand_off_in(&dir, std::slice::from_ref(&clip), later), "gone: the next launch starts by itself");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_second_launch_cannot_claim_the_queue_before_handoff_is_ready() {
+        let folder = std::env::temp_dir().join(format!("encodercraft-election-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let dir = RuntimeDir::at(folder.join("run")).unwrap();
+
+        let first = try_claim(&dir).unwrap();
+        assert!(first.is_some());
+        assert!(try_claim(&dir).unwrap().is_none());
+
+        drop(first);
+        assert!(try_claim(&dir).unwrap().is_some());
         let _ = std::fs::remove_dir_all(&folder);
     }
 
