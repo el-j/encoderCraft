@@ -910,6 +910,26 @@ impl QueueManager {
         Ok(())
     }
 
+    /// Updates only the output path of the target identified by `target_id`.
+    pub fn update_output_target_path(&self, job_id: &str, target_id: &str, output_path: PathBuf) -> Result<(), EncoderError> {
+        let mut lock = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let job = lock
+            .jobs
+            .iter_mut()
+            .find(|job| job.spec.job_id == job_id)
+            .ok_or_else(|| EncoderError::InvalidJobSpec(format!("job '{job_id}' not found in queue")))?;
+        let target = job
+            .spec
+            .targets
+            .iter_mut()
+            .find(|target| target.target_id == target_id)
+            .ok_or_else(|| EncoderError::InvalidJobSpec(format!("target '{target_id}' not found on job '{job_id}'")))?;
+        target.output_path = output_path;
+        drop(lock);
+
+        self.persist_state()
+    }
+
     /// Updates the job specification in-place for `job_id`.
     pub fn update_job_spec(&self, job_id: &str, spec: CraftJobSpec) -> Result<(), EncoderError> {
         self.update_job_spec_with_approvals(job_id, spec, &[])
@@ -1217,6 +1237,28 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "worker did not drain the queue in time");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn output_path_update_follows_target_identity_after_reordering() {
+        let queue = QueueManager::new_in_memory();
+        let mut spec = make_test_spec("path-update", JobPriority::Normal);
+        let first = spec.targets[0].clone();
+        spec.targets.push(OutputTarget { target_id: "t2".into(), output_path: PathBuf::from("second.wav"), ..first });
+        queue.submit_job(spec).unwrap();
+
+        let current = queue.list_jobs();
+        let mut reordered = current[0].spec.clone();
+        reordered.targets.reverse();
+        queue.update_job_spec("path-update", reordered).unwrap();
+
+        queue.update_output_target_path("path-update", "t1", PathBuf::from("renamed.wav")).unwrap();
+
+        let targets = &queue.list_jobs()[0].spec.targets;
+        assert_eq!(targets[0].target_id, "t2");
+        assert_eq!(targets[0].output_path, PathBuf::from("second.wav"));
+        assert_eq!(targets[1].target_id, "t1");
+        assert_eq!(targets[1].output_path, PathBuf::from("renamed.wav"));
     }
 
     fn is_terminal(status: &JobStatus) -> bool {

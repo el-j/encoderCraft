@@ -99,19 +99,16 @@ impl Default for QueueColumnSettings {
     }
 }
 
-/// Asks where output `target_index` of job `job_id` goes; the chosen path replaces the target's, through the engine's
-/// `queue.update_output_target`, on a later frame.
-fn ask_output_path(file_name: &str, job_id: String, target_index: usize, target: encodercraft_core::OutputTarget) {
+/// Asks where an identified output target goes; the chosen path updates only that target's path on a later frame.
+fn ask_output_path(file_name: &str, job_id: String, target_id: String) {
     file_dialogs::ask(FileDialog::save().file_name(file_name), move |app, paths| {
         if let Some(new_path) = first(paths) {
-            let mut updated = target;
-            updated.output_path = new_path;
             execute_queue_command(
                 &mut app.queue_state,
                 &app.engine_commands,
                 &app.queue_mgr,
-                "queue.update_output_target",
-                serde_json::json!({ "jobId": job_id, "targetIndex": target_index, "target": updated }),
+                "queue.update_output_target_path",
+                serde_json::json!({ "jobId": job_id, "targetId": target_id, "outputPath": new_path }),
             );
         }
     });
@@ -1538,7 +1535,7 @@ fn render_grouped_job_row(
                                 .on_hover_text("Warning: this output path is shared by another job and will be overwritten!");
                         }
                         if out_link.clicked() {
-                            ask_output_path(path_str, job_id.clone(), 0, t.clone());
+                            ask_output_path(path_str, job_id.clone(), t.target_id.clone());
                         }
                     }
                 } else {
@@ -1753,7 +1750,7 @@ fn render_grouped_job_row(
                                 .on_hover_text("Warning: this output path is shared by another job and will be overwritten!");
                         }
                         if out_link.clicked() {
-                            ask_output_path(path_str, job_id.clone(), idx, target.clone());
+                            ask_output_path(path_str, job_id.clone(), target.target_id.clone());
                         }
 
                         out_link.context_menu(|ui| {
