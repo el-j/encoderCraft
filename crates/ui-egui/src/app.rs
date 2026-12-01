@@ -861,6 +861,7 @@ impl EncoderCraftApp {
     pub fn root_env(&self) -> craft_ui::runtime::env::RootEnv {
         let mut root = craft_ui::runtime::env::RootEnv::new().mode(self.brightness.mode());
         root.contrast = self.brightness.contrast();
+        root.direction = craft_i18n::direction(crate::i18n::code(crate::i18n::resolve(&self.prefs_state.prefs.language)));
         root
     }
 
@@ -1071,7 +1072,9 @@ impl EncoderCraftApp {
         let prev_in = self.preview_state.transport.in_point;
         let prev_out = self.preview_state.transport.out_point;
 
-        render_preview_panel(ui, &mut self.preview_state, job, output_ready, &self.tokens);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            render_preview_panel(ui, &mut self.preview_state, job, output_ready, &self.tokens);
+        });
 
         // Persist In/Out trim changes back to the selected job in QueueManager
         if let Some(spec) = job
@@ -1116,6 +1119,11 @@ impl EncoderCraftApp {
         // app's panels and the runtime's parts always agree.
         self.tokens = Tokens::for_brightness(self.brightness.resolve(crate::theme::system_is_dark(ui.ctx())));
         apply_theme(ui.ctx(), &self.tokens);
+        let layout = crate::theme::interface_layout(crate::i18n::is_rtl_lang(lang));
+        ui.scope_builder(egui::UiBuilder::new().layout(layout), |ui| self.render_interface(ui));
+    }
+
+    fn render_interface(&mut self, ui: &mut Ui) {
         self.run_pending_menu_commands();
 
         let ctx = ui.ctx().clone();

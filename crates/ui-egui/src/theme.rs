@@ -283,6 +283,12 @@ pub fn apply_theme(ctx: &egui::Context, tokens: &Tokens) {
     });
 }
 
+/// The root layout used by an interface in `rtl`: child `horizontal` scopes mirror direction,
+/// while media coordinate systems can explicitly opt back into LTR.
+pub(crate) fn interface_layout(rtl: bool) -> egui::Layout {
+    egui::Layout::top_down(if rtl { egui::Align::Max } else { egui::Align::Min })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +346,21 @@ mod tests {
 
         let light = Tokens::for_brightness(Brightness::Light);
         assert_eq!(light.panel_margin(), egui::Margin::same(8));
+    }
+
+    #[test]
+    fn rtl_root_mirrors_horizontal_control_order() {
+        let ctx = egui::Context::default();
+        let mut positions = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.with_layout(interface_layout(true), |ui| {
+                ui.horizontal(|ui| {
+                    positions.push(ui.button("first").rect.center().x);
+                    positions.push(ui.button("second").rect.center().x);
+                });
+            });
+        });
+        output.textures_delta.clear();
+        assert!(positions[0] > positions[1], "RTL places the first control to the right: {positions:?}");
     }
 }
