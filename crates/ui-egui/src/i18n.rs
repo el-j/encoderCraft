@@ -22,17 +22,32 @@ include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 /// The `language` preference value that follows the operating system's language.
 pub const SYSTEM: &str = "auto";
 
-/// The embedded catalogs. English and every embedded language (including right-to-left
-/// languages) are offered. A locale is parsed on its first lookup.
+/// The embedded catalogs. English and every embedded language whose script is supported on the
+/// current target are offered. On WASM, system fonts are unavailable, so right-to-left catalogs
+/// are only offered when an embedded face covers their script. A locale is parsed on its first
+/// lookup.
 static I18N: LazyLock<Arc<I18n>> = LazyLock::new(|| {
-    let mut offered = vec!["en"];
-    offered.extend(CRAFT_I18N.iter().map(|(code, ..)| *code));
+    let offered =
+        offered_codes(cfg!(target_arch = "wasm32"), CRAFT_I18N, |script| crate::fonts::CRAFT_FONTS.iter().any(|face| face.has_script(script)));
     let (i18n, problems) = I18n::new(CRAFT_I18N, &offered);
     for problem in problems {
         log::warn!("interface catalogs: {problem}");
     }
     Arc::new(i18n)
 });
+
+/// Language codes offered for `entries`: English first, skipping RTL catalogs on WASM unless
+/// `has_script` confirms every required script is embedded.
+fn offered_codes<'a>(wasm: bool, entries: &[(&'a str, &'a str, &'a str)], has_script: impl Fn(&str) -> bool) -> Vec<&'a str> {
+    let mut offered = vec!["en"];
+    for &(code, ..) in entries {
+        if wasm && craft_i18n::direction(code) == Direction::Rtl && !craft_i18n::scripts(code).iter().all(|script| has_script(script.code())) {
+            continue;
+        }
+        offered.push(code);
+    }
+    offered
+}
 
 thread_local! {
     /// The language the interface is drawn in. Per thread, so a test that switches it leaves other tests alone.
@@ -69,29 +84,47 @@ pub fn normalize_legacy_tag(tag: &str) -> String {
     if rest.is_empty() { mapped.to_owned() } else { format!("{mapped}-{}", rest.join("-")) }
 }
 
+fn match_tag_with_legacy(i18n: &I18n, raw: &str) -> Option<Lang> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(lang) = i18n.match_tag(trimmed) {
+        return Some(lang);
+    }
+    let normalized = normalize_legacy_tag(trimmed);
+    (!normalized.is_empty()).then(|| i18n.match_tag(&normalized)).flatten()
+}
+
+#[cfg(any(test, all(unix, not(any(target_vendor = "apple", target_os = "android")))))]
+fn resolve_posix_env(i18n: &I18n, env: &impl Fn(&str) -> Option<String>) -> Option<Lang> {
+    let mut tags: Vec<String> = env("LANGUAGE").map(|val| val.split(':').map(str::to_owned).collect()).unwrap_or_default();
+    tags.extend(["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().filter_map(env));
+    tags.into_iter().find_map(|tag| match_tag_with_legacy(i18n, &tag))
+}
+
+fn resolve_system_with(i18n: &I18n, env: &impl Fn(&str) -> Option<String>) -> Lang {
+    #[cfg(any(test, all(unix, not(any(target_vendor = "apple", target_os = "android")))))]
+    if let Some(lang) = resolve_posix_env(i18n, env) {
+        return lang;
+    }
+    #[cfg(not(any(test, all(unix, not(any(target_vendor = "apple", target_os = "android"))))))]
+    let _ = env;
+    i18n.system_lang()
+}
+
+fn resolve_with(i18n: &I18n, preference: &str, env: &impl Fn(&str) -> Option<String>) -> Lang {
+    let trimmed = preference.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(SYSTEM) {
+        return resolve_system_with(i18n, env);
+    }
+    i18n.from_code(trimmed).or_else(|| match_tag_with_legacy(i18n, trimmed)).unwrap_or_else(|| resolve_system_with(i18n, env))
+}
+
 /// The language the `language` preference asks for: [`SYSTEM`], or a code this build doesn't offer, follows the
 /// operating system's language (English when the system's isn't offered).
 pub fn resolve(preference: &str) -> Lang {
-    match preference {
-        SYSTEM => I18N.system_lang(),
-        code => {
-            if let Some(lang) = I18N.from_code(code) {
-                return lang;
-            }
-            let normalized = normalize_legacy_tag(code);
-            let mut candidate = normalized.as_str();
-            while !candidate.is_empty() {
-                if let Some(lang) = I18N.from_code(candidate) {
-                    return lang;
-                }
-                match candidate.rsplit_once('-') {
-                    Some((prefix, _)) => candidate = prefix,
-                    None => break,
-                }
-            }
-            I18N.system_lang()
-        }
-    }
+    resolve_with(&I18N, preference, &|key| std::env::var(key).ok())
 }
 
 /// Whether `tag` names a right-to-left locale (ignoring BCP 47 `x-*` private-use tags).
@@ -234,5 +267,40 @@ mod tests {
             assert!(!ctx.global_style().right_to_left, "English UI must keep left-to-right style");
             set_current(prev);
         }
+    }
+
+    #[test]
+    fn auto_preference_normalizes_legacy_system_locale_aliases() {
+        let entries: &[(&str, &str, &str)] = &[("ar", "", "Export\tتصدير\n"), ("he", "", "Export\tייצוא\n")];
+        let (catalog, problems) = I18n::new(entries, &["en", "ar", "he"]);
+        assert!(problems.is_empty(), "unexpected catalog problems: {problems:?}");
+
+        let he = catalog.from_code("he").expect("he catalog should be offered");
+        let lang_iw = |key: &str| (key == "LANG").then(|| "iw_IL.UTF-8".to_owned());
+        assert_eq!(resolve_with(&catalog, SYSTEM, &lang_iw), he);
+        assert_eq!(resolve_with(&catalog, "", &lang_iw), he);
+
+        let lc_all_c = |key: &str| match key {
+            "LC_ALL" => Some("C.UTF-8".to_owned()),
+            "LANG" => Some("iw_IL.UTF-8".to_owned()),
+            _ => None,
+        };
+        assert_eq!(resolve_with(&catalog, SYSTEM, &lc_all_c), Lang::EN);
+
+        let language_list = |key: &str| match key {
+            "LANGUAGE" => Some("xx_XX:iw_IL.UTF-8".to_owned()),
+            "LANG" => Some("en_US.UTF-8".to_owned()),
+            _ => None,
+        };
+        assert_eq!(resolve_with(&catalog, SYSTEM, &language_list), he);
+    }
+
+    #[test]
+    fn wasm_offers_rtl_catalogs_only_when_script_fonts_are_embedded() {
+        let entries: &[(&str, &str, &str)] = &[("ar", "", "Export\tتصدير\n"), ("fr", "", "Export\tExporter\n"), ("he", "", "Export\tייצוא\n")];
+
+        assert_eq!(offered_codes(false, entries, |_| false), vec!["en", "ar", "fr", "he"]);
+        assert_eq!(offered_codes(true, entries, |_| false), vec!["en", "fr"]);
+        assert_eq!(offered_codes(true, entries, |script| script == "Hebr"), vec!["en", "fr", "he"]);
     }
 }
