@@ -10,6 +10,7 @@ use encodercraft_core::{ContainerType, SourceDescriptor};
 use encodercraft_engine::QueuedJob;
 
 use crate::file_dialogs::{self, FileDialog, first};
+use crate::i18n::tl;
 use crate::queue_panel::job_source_name;
 use crate::theme::Tokens;
 
@@ -101,7 +102,7 @@ pub fn render_stitch_dialog(
 
     let mut is_open = state.is_open;
 
-    egui::Window::new("Stitch Selected Clips into Sequence")
+    egui::Window::new(tl!("Stitch Selected Clips into Sequence"))
         .open(&mut is_open)
         .resizable(true)
         .collapsible(false)
@@ -115,58 +116,59 @@ pub fn render_stitch_dialog(
 }
 
 fn render_dialog_contents(ui: &mut Ui, state: &mut StitchDialogState, tokens: &Tokens, on_stitch: &mut Option<(Vec<String>, PathBuf, String)>) {
-    ui.label(RichText::new("Configure destination and order for stitched sequence transcode:").color(tokens.text_dim));
+    ui.label(RichText::new(tl!("Configure destination and order for stitched sequence transcode:")).color(tokens.text_dim));
     ui.add_space(8.0);
 
     // --- 1. Ordered Clips List ---
-    egui::CollapsingHeader::new(RichText::new(format!("Clips in Sequence Order ({})", state.clip_names.len())).strong()).default_open(true).show(
-        ui,
-        |ui| {
-            egui::ScrollArea::vertical().id_salt("stitch_dialog_clips_scroll_area").max_height(160.0).show(ui, |ui| {
-                let mut swap_up = None;
-                let mut swap_down = None;
+    egui::CollapsingHeader::new(
+        RichText::new(crate::i18n::fill("Clips in Sequence Order ({count})", &[("count", &state.clip_names.len().to_string())])).strong(),
+    )
+    .default_open(true)
+    .show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("stitch_dialog_clips_scroll_area").max_height(160.0).show(ui, |ui| {
+            let mut swap_up = None;
+            let mut swap_down = None;
 
-                for (idx, name) in state.clip_names.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("#{}:", idx + 1)).strong().color(tokens.accent_primary));
-                        ui.label(name);
+            for (idx, name) in state.clip_names.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("#{}:", idx + 1)).strong().color(tokens.accent_primary));
+                    ui.label(name);
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let can_down = idx + 1 < state.clip_names.len();
-                            let can_up = idx > 0;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can_down = idx + 1 < state.clip_names.len();
+                        let can_up = idx > 0;
 
-                            if can_down && ui.small_button("▼").on_hover_text("Move later in sequence").clicked() {
-                                swap_down = Some(idx);
-                            }
-                            if can_up && ui.small_button("▲").on_hover_text("Move earlier in sequence").clicked() {
-                                swap_up = Some(idx);
-                            }
-                        });
+                        if can_down && ui.small_button("▼").on_hover_text(tl!("Move later in sequence")).clicked() {
+                            swap_down = Some(idx);
+                        }
+                        if can_up && ui.small_button("▲").on_hover_text(tl!("Move earlier in sequence")).clicked() {
+                            swap_up = Some(idx);
+                        }
                     });
-                    ui.separator();
-                }
+                });
+                ui.separator();
+            }
 
-                if let Some(idx) = swap_up {
-                    state.move_up(idx);
-                }
-                if let Some(idx) = swap_down {
-                    state.move_down(idx);
-                }
-            });
-        },
-    );
+            if let Some(idx) = swap_up {
+                state.move_up(idx);
+            }
+            if let Some(idx) = swap_down {
+                state.move_down(idx);
+            }
+        });
+    });
 
     ui.add_space(8.0);
 
     // --- 2. Destination File ---
-    ui.label(RichText::new("Destination Output File:").strong());
+    ui.label(RichText::new(tl!("Destination Output File:")).strong());
     ui.horizontal(|ui| {
         let display_path = state.output_path.display().to_string();
         ui.label(RichText::new(display_path).small().color(tokens.accent_primary));
 
-        if ui.button("Browse...").clicked() {
+        if ui.button(tl!("Browse…")).clicked() {
             let initial_name = state.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("stitched_sequence.mp4");
-            file_dialogs::ask(FileDialog::save().title("Choose Stitched Output File").file_name(initial_name), |app, paths| {
+            file_dialogs::ask(FileDialog::save().title(tl!("Choose Stitched Output File")).file_name(initial_name), |app, paths| {
                 if let Some(chosen) = first(paths) {
                     app.stitch_state.output_path = chosen;
                 }
@@ -177,7 +179,7 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut StitchDialogState, tokens: &T
     ui.add_space(8.0);
 
     // --- 3. Preset Selector ---
-    ui.label(RichText::new("Export Preset:").strong());
+    ui.label(RichText::new(tl!("Export Preset:")).strong());
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("stitch_preset_selector").selected_text(RichText::new(&state.preset_name).strong()).width(280.0).show_ui(
             ui,
@@ -201,14 +203,14 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut StitchDialogState, tokens: &T
     ui.horizontal(|ui| {
         let can_stitch = state.job_ids.len() >= 2;
         ui.add_enabled_ui(can_stitch, |ui| {
-            if ui.button(RichText::new("Stitch into Queue").strong().color(tokens.status_completed)).clicked() {
+            if ui.button(RichText::new(tl!("Stitch into Queue")).strong().color(tokens.status_completed)).clicked() {
                 *on_stitch = Some((state.job_ids.clone(), state.output_path.clone(), state.preset_name.clone()));
                 state.is_open = false;
             }
         });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Cancel").clicked() {
+            if ui.button(tl!("Cancel")).clicked() {
                 state.is_open = false;
             }
         });
