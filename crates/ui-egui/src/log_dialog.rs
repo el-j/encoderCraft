@@ -5,6 +5,7 @@ use std::sync::Arc;
 use egui::RichText;
 use encodercraft_engine::{LogEntry, QueueManager, cmd::CommandRegistry};
 
+use crate::i18n::tl;
 use crate::icons;
 use crate::theme::Tokens;
 
@@ -31,9 +32,12 @@ pub fn render_log_dialog(
     let mut is_open = state.is_open;
     let mut close_requested = false;
 
-    egui::Window::new("Encoding Activity Log").open(&mut is_open).resizable(true).default_size(egui::vec2(720.0, 440.0)).collapsible(false).show(
-        ctx,
-        |ui| {
+    egui::Window::new(tl!("Encoding Activity Log"))
+        .open(&mut is_open)
+        .resizable(true)
+        .default_size(egui::vec2(720.0, 440.0))
+        .collapsible(false)
+        .show(ctx, |ui| {
             let entries = match commands.dispatch(queue_mgr, "queue.log", serde_json::json!({})) {
                 Ok(value) => match serde_json::from_value::<Vec<LogEntry>>(value) {
                     Ok(entries) => {
@@ -46,21 +50,25 @@ pub fn render_log_dialog(
                     }
                 },
                 Err(error) => {
-                    state.status_message = Some(format!("Could not load the encoding log: {error}"));
+                    state.status_message = Some(crate::i18n::fill("Could not load the encoding log: {error}", &[("error", &error.to_string())]));
                     Vec::new()
                 }
             };
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Filter:").strong());
-                ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text("Search by clip, preset, or status..."));
+                ui.label(RichText::new(tl!("Filter:")).strong());
+                ui.add(egui::TextEdit::singleline(&mut state.filter).hint_text(tl!("Search by clip, preset, or status…")));
 
-                if !state.filter.is_empty() && icons::button(ui, icons::Icon::Close, 16.0, false, tokens, "Clear filter").clicked() {
+                if !state.filter.is_empty() && icons::button(ui, icons::Icon::Close, 16.0, false, tokens, tl!("Clear filter")).clicked() {
                     state.filter.clear();
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{} entries recorded", entries.len())).small().color(tokens.text_dim));
+                    ui.label(
+                        RichText::new(crate::i18n::fill("{count} entries recorded", &[("count", &entries.len().to_string())]))
+                            .small()
+                            .color(tokens.text_dim),
+                    );
                 });
             });
 
@@ -83,6 +91,7 @@ pub fn render_log_dialog(
                         || e.preset_name.to_lowercase().contains(&filter_lower)
                         || e.output_path.to_lowercase().contains(&filter_lower)
                         || e.status.to_lowercase().contains(&filter_lower)
+                        || tl!(&e.status).to_lowercase().contains(&filter_lower)
                 })
                 .collect();
 
@@ -90,25 +99,25 @@ pub fn render_log_dialog(
                 ui.vertical_centered(|ui| {
                     ui.add_space(40.0);
                     if entries.is_empty() {
-                        ui.label(RichText::new("No transcode events logged yet.").color(tokens.text_dim));
-                        ui.label(RichText::new("Completed and failed batch jobs will appear here.").small().color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("No transcode events logged yet.")).color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Completed and failed batch jobs will appear here.")).small().color(tokens.text_dim));
                     } else {
-                        ui.label(RichText::new("No matching log entries found for current filter.").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("No matching log entries found for current filter.")).color(tokens.text_dim));
                     }
                 });
             } else {
                 // Table header
                 egui::Frame::new().fill(tokens.bg_surface_active).corner_radius(4).inner_margin(6.0).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Status").strong().small());
+                        ui.label(RichText::new(tl!("Status")).strong().small());
                         ui.separator();
-                        ui.label(RichText::new("Source Clip").strong().small());
+                        ui.label(RichText::new(tl!("Source Clip")).strong().small());
                         ui.separator();
-                        ui.label(RichText::new("Preset").strong().small());
+                        ui.label(RichText::new(tl!("Preset")).strong().small());
                         ui.separator();
-                        ui.label(RichText::new("Duration").strong().small());
+                        ui.label(RichText::new(tl!("Duration")).strong().small());
                         ui.separator();
-                        ui.label(RichText::new("Output Path").strong().small());
+                        ui.label(RichText::new(tl!("Output Path")).strong().small());
                     });
                 });
 
@@ -128,9 +137,9 @@ pub fn render_log_dialog(
                                     .corner_radius(3)
                                     .inner_margin(egui::vec2(4.0, 1.0))
                                     .show(ui, |ui| {
-                                        let lbl = ui.label(RichText::new(&entry.status).small().color(status_color));
+                                        let lbl = ui.label(RichText::new(tl!(&entry.status)).small().color(status_color));
                                         if let Some(ref err) = entry.error {
-                                            lbl.on_hover_text(format!("Error: {err}"));
+                                            lbl.on_hover_text(crate::i18n::fill("Error: {error}", &[("error", err)]));
                                         }
                                     });
 
@@ -159,14 +168,16 @@ pub fn render_log_dialog(
 
             // Bottom actions
             ui.horizontal(|ui| {
-                if ui.button("Clear Log").on_hover_text("Erase all transcode log entries").clicked() {
+                if ui.button(tl!("Clear Log")).on_hover_text(tl!("Erase all transcode log entries")).clicked() {
                     match commands.dispatch(queue_mgr, "queue.clear_log", serde_json::json!({})) {
                         Ok(_) => state.status_message = None,
-                        Err(error) => state.status_message = Some(format!("Could not clear log: {error}")),
+                        Err(error) => {
+                            state.status_message = Some(crate::i18n::fill("Could not clear log: {error}", &[("error", &error.to_string())]))
+                        }
                     }
                 }
 
-                if ui.button("Copy to Clipboard").on_hover_text("Copy formatted log text to clipboard").clicked() {
+                if ui.button(tl!("Copy to Clipboard")).on_hover_text(tl!("Copy formatted log text to clipboard")).clicked() {
                     let mut text = String::from("Status\tSource\tPreset\tDuration(s)\tOutput\n");
                     for e in &entries {
                         let sec = e.duration_ms as f64 / 1000.0;
@@ -176,7 +187,7 @@ pub fn render_log_dialog(
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
+                    if ui.button(tl!("Close")).clicked() {
                         close_requested = true;
                     }
                 });
@@ -184,8 +195,7 @@ pub fn render_log_dialog(
                     ui.label(RichText::new(message).small().color(tokens.status_failed));
                 }
             });
-        },
-    );
+        });
 
     if close_requested {
         is_open = false;

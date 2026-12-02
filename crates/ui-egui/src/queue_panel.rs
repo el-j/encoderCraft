@@ -1974,7 +1974,7 @@ fn render_job_context_menu(
             }
             crate::commands::AppCommand::ExportSettings => {
                 if let Some(value) = execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id })) {
-                    let dialog = FileDialog::save().title("Export Job Settings").file_name("encodercraft-job.json");
+                    let dialog = FileDialog::save().title(tl!("Export Job Settings")).file_name("encodercraft-job.json");
                     file_dialogs::ask_for(file_dialogs::Owner::of(("export job settings", &job.spec.job_id)), dialog, move |app, paths| {
                         let Some(path) = first(paths) else {
                             return;
@@ -2056,7 +2056,7 @@ fn render_job_context_menu(
                 };
                 let job_ids = selected_ids.clone();
                 let owner = file_dialogs::Owner::of(("set destination", &job_ids));
-                file_dialogs::ask_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                file_dialogs::ask_for(owner, FileDialog::folder().title(tl!("Select Output Directory")), move |app, paths| {
                     if let Some(folder) = first(paths) {
                         execute_queue_command(
                             &mut app.queue_state,
