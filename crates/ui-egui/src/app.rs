@@ -101,6 +101,10 @@ pub struct EncoderCraftApp {
     fonts_language: Option<&'static str>,
     pending_conversion_approvals: VecDeque<PendingConversionApproval>,
     pub(crate) conversion_status: Option<String>,
+    /// The control channel (`encodercraft --control <PORT>`), when the desktop app started one.
+    pub(crate) control: Option<crate::control::ControlServer>,
+    /// Screenshots asked for on the control channel, waiting for the window's picture.
+    pub(crate) control_shots: Vec<crate::control::PendingShot>,
 }
 
 #[derive(Clone)]
@@ -174,6 +178,8 @@ impl EncoderCraftApp {
             fonts_language: None,
             pending_conversion_approvals: VecDeque::new(),
             conversion_status: None,
+            control: None,
+            control_shots: Vec::new(),
         }
     }
 
@@ -221,6 +227,14 @@ impl EncoderCraftApp {
     /// Loads preferences, watch folders and workspaces from `dir` and keeps saving changes back.
     pub fn with_config_dir(mut self, dir: std::path::PathBuf) -> Self {
         self.queue_mgr.set_conversion_preferences_path(crate::settings::preferences_path(&dir));
+        self.reload_settings();
+        self.config_dir = Some(dir);
+        self
+    }
+
+    /// Reads the settings the window keeps a copy of (workspaces, shortcuts, preferences, watch folders and favorite
+    /// folders) as the engine has them saved, and applies the theme and the parallel-job count.
+    pub(crate) fn reload_settings(&mut self) {
         if let Some(value) = self.dispatch_engine_command_value("workspace.get", serde_json::json!({}))
             && !value.is_null()
         {
@@ -266,8 +280,6 @@ impl EncoderCraftApp {
         }
         self.last_saved_favorites = Some(self.media_state.model.favorites.clone());
         self.dispatch_engine_command("queue.set_parallelism", serde_json::json!({ "workers": self.prefs_state.prefs.max_parallel_jobs }));
-        self.config_dir = Some(dir);
-        self
     }
 
     fn command_state(&self) -> crate::commands::CommandState {
@@ -621,6 +633,26 @@ impl EncoderCraftApp {
                 None
             }
         }
+    }
+
+    /// Runs engine command `command_id` for a client other than the window's panels (the control channel): its error
+    /// goes back to that client instead of the status bar.
+    pub(crate) fn run_engine_command(
+        &self,
+        command_id: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, encodercraft_core::EncoderError> {
+        self.engine_commands.dispatch(&self.queue_mgr, command_id, params)
+    }
+
+    /// The status bar's message, if it shows one.
+    pub(crate) fn status_message(&self) -> Option<&str> {
+        self.conversion_status.as_deref()
+    }
+
+    /// Shows `message` in the status bar.
+    pub(crate) fn set_status_message(&mut self, message: String) {
+        self.conversion_status = Some(message);
     }
 
     fn dispatch_app_command_value(&mut self, command: crate::commands::AppCommand, params: serde_json::Value) -> Option<serde_json::Value> {
@@ -1140,6 +1172,7 @@ impl EncoderCraftApp {
 
         let ctx = ui.ctx().clone();
         self.answer_later_launches(&ctx);
+        self.serve_control(&ctx);
         if self.prefs_state.shortcut_recording.is_none() {
             self.handle_workspace_shortcuts(&ctx);
             for cmd in self.workspace_shortcuts.triggered_commands(&ctx) {

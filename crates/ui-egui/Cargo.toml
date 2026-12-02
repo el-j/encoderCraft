@@ -39,6 +39,8 @@ craft-i18n = { workspace = true }
 craft-audio = { workspace = true }
 craft-mesh = { workspace = true }
 craft-svg = { workspace = true }
+craft-control-protocol = { workspace = true }
+craft-mcp-server = { workspace = true }
 egui = { workspace = true }
 chrono = { workspace = true }
 craft-dialogs = { workspace = true }

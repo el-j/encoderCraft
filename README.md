@@ -284,6 +284,18 @@ cargo run --release -p encodercraft-cli -- watch --dir /Volumes/Media/HotFolder/
 cargo run --release -p encodercraft-cli -- mcp
 ```
 
+### 5. Driving the Open Window from an Agent
+The desktop app can open a control port, and `mcp --bridge` gives an agent MCP tools that act on that window instead of a headless engine:
+```bash
+# A random 64-hex-character session token, shared through the environment only
+export ENCODERCRAFT_CONTROL_TOKEN=$(openssl rand -hex 32)
+cargo run --release -p encodercraft -- --control 9886
+
+# In another terminal, with the same ENCODERCRAFT_CONTROL_TOKEN
+cargo run --release -p encodercraft-cli -- mcp --automation-read-root <dir> --automation-write-root <dir> --bridge 127.0.0.1:9886
+```
+The window listens on 127.0.0.1 only, and only when both `--control` and the token are given. Every request must carry the token. The bridge offers `encodercraft_list_commands` and `encodercraft_execute_command`, which run on the window's queue, plus `encodercraft_window_status`, `encodercraft_window_inspect` and `encodercraft_screenshot` (the window as a PNG). File paths in command parameters must lie inside the automation roots, as with the headless server.
+
 ---
 
 ## 🛡️ Coding Standard: Never Crash
