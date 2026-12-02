@@ -9,6 +9,7 @@ use egui::{RichText, Ui};
 use encodercraft_core::{ContainerType, SourceDescriptor};
 use encodercraft_engine::QueuedJob;
 
+use crate::file_dialogs::{self, FileDialog, first};
 use crate::queue_panel::job_source_name;
 use crate::theme::Tokens;
 
@@ -165,9 +166,11 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut StitchDialogState, tokens: &T
 
         if ui.button("Browse...").clicked() {
             let initial_name = state.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("stitched_sequence.mp4");
-            if let Some(chosen) = rfd::FileDialog::new().set_title("Choose Stitched Output File").set_file_name(initial_name).save_file() {
-                state.output_path = chosen;
-            }
+            file_dialogs::ask(FileDialog::save().title("Choose Stitched Output File").file_name(initial_name), |app, paths| {
+                if let Some(chosen) = first(paths) {
+                    app.stitch_state.output_path = chosen;
+                }
+            });
         }
     });
 

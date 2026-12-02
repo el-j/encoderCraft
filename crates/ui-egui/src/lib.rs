@@ -8,12 +8,15 @@
 
 pub mod app;
 pub mod commands;
+pub mod control;
 pub mod encoding_panel;
+pub mod file_dialogs;
 pub mod fonts;
 pub mod help;
 pub mod i18n;
 pub mod icons;
 pub mod inspector;
+pub mod instance;
 pub mod log_dialog;
 pub mod media_browser;
 pub mod media_model;

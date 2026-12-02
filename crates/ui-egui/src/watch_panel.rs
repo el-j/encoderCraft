@@ -7,6 +7,7 @@ use encodercraft_engine::{QueueManager, cmd::CommandRegistry};
 use encodercraft_presets::PresetRegistry;
 use encodercraft_watch::{PostProcessAction, WatchFolderConfig, WatchFolderService};
 
+use crate::file_dialogs::{self, FileDialog, first};
 use crate::icons;
 use crate::theme::Tokens;
 
@@ -33,6 +34,21 @@ impl Default for WatchPanelState {
     }
 }
 
+/// Asks for a folder to watch; the answer adds it, encoding into `_encoded` inside it, and selects it.
+fn ask_watch_folder() {
+    file_dialogs::ask(FileDialog::folder().title("Select Watch Folder to Monitor"), |app, paths| {
+        let Some(watch_dir) = first(paths) else {
+            return;
+        };
+        let state = &mut app.watch_state;
+        let out_dir = watch_dir.join("_encoded");
+        let id = format!("watch-{}", state.configs.len() + 1);
+        state.configs.push(WatchFolderConfig::new(id, watch_dir, out_dir, "Match Source - High Bitrate"));
+        state.selected_config_idx = Some(state.configs.len() - 1);
+        state.status_message = Some("Watch folder added. Files dropped here will be automatically encoded.".into());
+    });
+}
+
 /// Renders the Watch Folders panel with management toolbar and configured folders table.
 pub fn render_watch_panel(
     ui: &mut Ui,
@@ -47,14 +63,8 @@ pub fn render_watch_panel(
         ui.horizontal(|ui| {
             if icons::button_with_label(ui, icons::Icon::Plus, "Add Watch Folder...", false, tokens, "Select an incoming directory to monitor")
                 .clicked()
-                && let Some(watch_dir) = rfd::FileDialog::new().set_title("Select Watch Folder to Monitor").pick_folder()
             {
-                let out_dir = watch_dir.join("_encoded");
-                let id = format!("watch-{}", state.configs.len() + 1);
-                let cfg = WatchFolderConfig::new(id, watch_dir, out_dir, "Match Source - High Bitrate");
-                state.configs.push(cfg);
-                state.selected_config_idx = Some(state.configs.len() - 1);
-                state.status_message = Some("Watch folder added. Files dropped here will be automatically encoded.".into());
+                ask_watch_folder();
             }
 
             let can_remove = state.selected_config_idx.is_some_and(|idx| idx < state.configs.len());
@@ -103,14 +113,8 @@ pub fn render_watch_panel(
                         .color(tokens.text_dim),
                 );
                 ui.add_space(12.0);
-                if ui.button("Add Your First Watch Folder...").clicked()
-                    && let Some(watch_dir) = rfd::FileDialog::new().set_title("Select Watch Folder to Monitor").pick_folder()
-                {
-                    let out_dir = watch_dir.join("_encoded");
-                    let id = format!("watch-{}", state.configs.len() + 1);
-                    let cfg = WatchFolderConfig::new(id, watch_dir, out_dir, "Match Source - High Bitrate");
-                    state.configs.push(cfg);
-                    state.selected_config_idx = Some(0);
+                if ui.button("Add Your First Watch Folder...").clicked() {
+                    ask_watch_folder();
                 }
             });
             return;
@@ -176,9 +180,16 @@ pub fn render_watch_panel(
                             }
                             if icons::button_with_label(ui, icons::Icon::Folder, "Change Output...", false, tokens, "Select Output Directory")
                                 .clicked()
-                                && let Some(new_out) = rfd::FileDialog::new().set_title("Select Output Directory").pick_folder()
                             {
-                                cfg.output_dir = new_out;
+                                let id = cfg.id.clone();
+                                let owner = file_dialogs::Owner::of(("watch output", &id));
+                                file_dialogs::ask_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                                    if let Some(new_out) = first(paths)
+                                        && let Some(cfg) = app.watch_state.configs.iter_mut().find(|cfg| cfg.id == id)
+                                    {
+                                        cfg.output_dir = new_out;
+                                    }
+                                });
                             }
                         });
                     });
@@ -237,6 +248,7 @@ pub fn render_watch_panel(
 
                     let mut target_to_remove = None;
                     let targets_count = cfg.targets.len();
+                    let cfg_id = cfg.id.clone();
                     for (t_idx, target) in cfg.targets.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("#{}:", t_idx + 1)).color(tokens.text_dim));
@@ -245,10 +257,18 @@ pub fn render_watch_panel(
                             let out_path = target.output_dir.as_ref().unwrap_or(&cfg.output_dir);
                             ui.label(RichText::new(format!("-> {}", out_path.display())).small().color(tokens.text_secondary));
 
-                            if icons::button_with_label(ui, icons::Icon::Folder, "Subfolder...", false, tokens, "Custom target directory").clicked()
-                                && let Some(picked) = rfd::FileDialog::new().set_title("Select Target Output Subdirectory").pick_folder()
-                            {
-                                target.output_dir = Some(picked);
+                            if icons::button_with_label(ui, icons::Icon::Folder, "Subfolder...", false, tokens, "Custom target directory").clicked() {
+                                let id = cfg_id.clone();
+                                let owner = file_dialogs::Owner::of(("watch target", &id, t_idx));
+                                let dialog = FileDialog::folder().title("Select Target Output Subdirectory");
+                                file_dialogs::ask_for(owner, dialog, move |app, paths| {
+                                    if let Some(picked) = first(paths)
+                                        && let Some(target) =
+                                            app.watch_state.configs.iter_mut().find(|cfg| cfg.id == id).and_then(|cfg| cfg.targets.get_mut(t_idx))
+                                    {
+                                        target.output_dir = Some(picked);
+                                    }
+                                });
                             }
 
                             if targets_count > 1 && icons::button(ui, icons::Icon::Trash, 14.0, false, tokens, "Remove target").clicked() {

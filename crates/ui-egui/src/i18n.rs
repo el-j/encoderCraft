@@ -171,6 +171,12 @@ pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
     craft_i18n::fmt(t(template), args)
 }
 
+/// `n` things in the interface language: the catalog's plural forms for `one` / `other` (English, `{n}` for the
+/// count), or the English form that fits `n`.
+pub fn plural(n: u64, one: &str, other: &str) -> String {
+    I18N.trn(current(), n, one, other)
+}
+
 /// The embedded catalogs, shared: what the craft-ui host words its built-in text with.
 pub fn shared() -> Arc<I18n> {
     Arc::clone(&I18N)
