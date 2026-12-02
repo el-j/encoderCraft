@@ -15,6 +15,7 @@ pub mod help;
 pub mod i18n;
 pub mod icons;
 pub mod inspector;
+pub mod instance;
 pub mod log_dialog;
 pub mod media_browser;
 pub mod media_model;
