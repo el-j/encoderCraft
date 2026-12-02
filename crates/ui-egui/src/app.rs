@@ -12,6 +12,7 @@ use encodercraft_core::CraftJobSpec;
 use encodercraft_engine::{LossyConversion, LossyConversionKey, QueueManager};
 use encodercraft_presets::PresetRegistry;
 
+use crate::file_dialogs::{FileDialog, first};
 use crate::icons;
 use crate::inspector::{InspectorState, render_inspector_modal};
 use crate::log_dialog::{LogDialogState, render_log_dialog};
@@ -32,7 +33,7 @@ const APP_ICON_SVG: &[u8] = include_bytes!("../../../assets/app-icon/icon.svg");
 pub struct EncoderCraftApp {
     pub queue_mgr: Arc<QueueManager>,
     pub preset_registry: Arc<Mutex<PresetRegistry>>,
-    engine_commands: encodercraft_engine::cmd::CommandRegistry,
+    pub(crate) engine_commands: encodercraft_engine::cmd::CommandRegistry,
     pub tokens: Tokens,
     /// Who draws the window frame; the menu bar doubles as the title bar.
     pub title_bar: crate::titlebar::TitleBarStyle,
@@ -68,6 +69,8 @@ pub struct EncoderCraftApp {
     pub(crate) quit_requested: bool,
     /// Help ▸ System Compatibility Report's window shows this report while it is set.
     system_report: Option<serde_json::Value>,
+    /// Native file dialogs through craft-dialogs: asked for during a frame, shown after it, answered on a later one.
+    pub(crate) file_dialogs: crate::file_dialogs::FileDialogs,
     /// The outcome of Help ▸ Reveal Log Files, which the file manager answers on a thread.
     log_reveal: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     #[cfg(target_os = "macos")]
@@ -94,7 +97,7 @@ pub struct EncoderCraftApp {
     /// The UI language the installed font stack is for; `None` until the first frame installs it.
     fonts_language: Option<&'static str>,
     pending_conversion_approvals: VecDeque<PendingConversionApproval>,
-    conversion_status: Option<String>,
+    pub(crate) conversion_status: Option<String>,
 }
 
 #[derive(Clone)]
@@ -143,6 +146,7 @@ impl EncoderCraftApp {
             name_dialog: None,
             quit_requested: false,
             system_report: None,
+            file_dialogs: crate::file_dialogs::FileDialogs::default(),
             log_reveal: None,
             #[cfg(target_os = "macos")]
             native_menu: None,
@@ -281,17 +285,19 @@ impl EncoderCraftApp {
     }
 
     fn pick_media(&mut self) {
-        if let Some(files) = rfd::FileDialog::new().set_title("Select Media Files").pick_files() {
+        self.ask_file(FileDialog::open_many().title("Select Media Files"), |app, files| {
             for path in files {
-                self.add_file_job(path);
+                app.add_file_job(path);
             }
-        }
+        });
     }
 
     fn pick_folder(&mut self) {
-        if let Some(folder) = rfd::FileDialog::new().set_title("Select Folder to Add to Queue").pick_folder() {
-            self.add_file_job(folder);
-        }
+        self.ask_file(FileDialog::folder().title("Select Folder to Add to Queue"), |app, paths| {
+            if let Some(folder) = first(paths) {
+                app.add_file_job(folder);
+            }
+        });
     }
 
     /// Runs a command from a menu, shortcut or context menu. All entry points share this.
@@ -312,35 +318,39 @@ impl EncoderCraftApp {
                 }
             }
             C::AddStitched => {
-                if let Some(files) = rfd::FileDialog::new().set_title("Select Clips to Stitch Together").pick_files()
-                    && files.len() > 1
-                    && let Some(first) = files.first()
-                {
-                    let out = first.with_file_name("stitched_sequence.mp4");
-                    if let Some(spec) = self.dispatch_prepared_app_job_spec(
-                        C::AddStitched,
-                        serde_json::json!({
-                            "paths": files,
-                            "outputPath": out,
-                            "presetName": "Match Source - High Bitrate",
-                        }),
-                    ) {
-                        self.submit_job_for_review(spec);
-                    }
-                }
-            }
-            C::AddWatchFolder => {
-                if let Some(watch_dir) = rfd::FileDialog::new().set_title("Select Directory to Watch").pick_folder() {
-                    if let Some(value) = self.dispatch_app_command_value(C::AddWatchFolder, serde_json::json!({ "watchDir": watch_dir })) {
-                        match serde_json::from_value::<encodercraft_watch::WatchFolderConfig>(value) {
-                            Ok(config) => self.watch_state.configs.push(config),
-                            Err(error) => self.conversion_status = Some(format!("Could not add watch folder: {error}")),
+                self.ask_file(FileDialog::open_many().title("Select Clips to Stitch Together"), |app, files| {
+                    if files.len() > 1
+                        && let Some(first) = files.first()
+                    {
+                        let out = first.with_file_name("stitched_sequence.mp4");
+                        if let Some(spec) = app.dispatch_prepared_app_job_spec(
+                            C::AddStitched,
+                            serde_json::json!({
+                                "paths": files,
+                                "outputPath": out,
+                                "presetName": "Match Source - High Bitrate",
+                            }),
+                        ) {
+                            app.submit_job_for_review(spec);
                         }
                     }
-                    if self.workspaces.current().is_some() {
-                        self.set_workspace_panel_visible(crate::workspace::PanelId::WatchFolders, true);
+                });
+            }
+            C::AddWatchFolder => {
+                self.ask_file(FileDialog::folder().title("Select Directory to Watch"), |app, paths| {
+                    let Some(watch_dir) = first(paths) else {
+                        return;
+                    };
+                    if let Some(value) = app.dispatch_app_command_value(C::AddWatchFolder, serde_json::json!({ "watchDir": watch_dir })) {
+                        match serde_json::from_value::<encodercraft_watch::WatchFolderConfig>(value) {
+                            Ok(config) => app.watch_state.configs.push(config),
+                            Err(error) => app.conversion_status = Some(format!("Could not add watch folder: {error}")),
+                        }
                     }
-                }
+                    if app.workspaces.current().is_some() {
+                        app.set_workspace_panel_visible(crate::workspace::PanelId::WatchFolders, true);
+                    }
+                });
             }
             C::ShowLog => {
                 if self.dispatch_app_command_value(C::ShowLog, serde_json::json!({})).is_some() {
@@ -388,24 +398,28 @@ impl EncoderCraftApp {
             | C::InspectSettings => self.run_queue_app_command(cmd, ids),
             C::CreatePreset => self.preset_state.editor.open_new(),
             C::ImportPresets => {
-                if let Some(path) = rfd::FileDialog::new().set_title("Import Presets").add_filter("Preset bundle", &["json"]).pick_file()
-                    && let Some(result) = self.dispatch_app_command_value(C::ImportPresets, serde_json::json!({ "path": path }))
-                {
-                    match result.get("importedCount").and_then(serde_json::Value::as_u64) {
-                        Some(count) => self.preset_state.status = Some(format!("Imported {count} preset(s)")),
-                        None => self.preset_state.status = Some("Preset import returned no imported count.".into()),
+                self.ask_file(FileDialog::open().title("Import Presets").filter("Preset bundle", &["json"]), |app, paths| {
+                    if let Some(path) = first(paths)
+                        && let Some(result) = app.dispatch_app_command_value(C::ImportPresets, serde_json::json!({ "path": path }))
+                    {
+                        match result.get("importedCount").and_then(serde_json::Value::as_u64) {
+                            Some(count) => app.preset_state.status = Some(format!("Imported {count} preset(s)")),
+                            None => app.preset_state.status = Some("Preset import returned no imported count.".into()),
+                        }
                     }
-                }
+                });
             }
             C::ExportPresets => {
-                if let Some(path) = rfd::FileDialog::new().set_title("Export Presets").set_file_name("encodercraft-presets.json").save_file()
-                    && let Some(result) = self.dispatch_app_command_value(C::ExportPresets, serde_json::json!({ "path": path }))
-                {
-                    match result.get("exportedCount").and_then(serde_json::Value::as_u64) {
-                        Some(count) => self.preset_state.status = Some(format!("Exported {count} preset(s)")),
-                        None => self.preset_state.status = Some("Preset export returned no exported count.".into()),
+                self.ask_file(FileDialog::save().title("Export Presets").file_name("encodercraft-presets.json"), |app, paths| {
+                    if let Some(path) = first(paths)
+                        && let Some(result) = app.dispatch_app_command_value(C::ExportPresets, serde_json::json!({ "path": path }))
+                    {
+                        match result.get("exportedCount").and_then(serde_json::Value::as_u64) {
+                            Some(count) => app.preset_state.status = Some(format!("Exported {count} preset(s)")),
+                            None => app.preset_state.status = Some("Preset export returned no exported count.".into()),
+                        }
                     }
-                }
+                });
             }
             C::ApplyPreset | C::AddPresetTarget => {
                 let Some(preset) = self.preset_state.selected_preset.clone() else { return };
@@ -540,9 +554,12 @@ impl EncoderCraftApp {
                 self.stitch_state.open_for_jobs(ids, &all_jobs);
             }
             C::SetDestination => {
-                if let Some(folder) = rfd::FileDialog::new().set_title("Select Output Directory").pick_folder() {
-                    self.dispatch_app_command_value(command, serde_json::json!({ "jobIds": ids, "outputDir": folder }));
-                }
+                let owner = crate::file_dialogs::Owner::of(("set destination", &ids));
+                self.ask_file_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                    if let Some(folder) = first(paths) {
+                        app.dispatch_app_command_value(command, serde_json::json!({ "jobIds": ids, "outputDir": folder }));
+                    }
+                });
             }
             _ => self.conversion_status = Some(format!("Command {command:?} is not a queue action.")),
         }
@@ -1113,6 +1130,8 @@ impl EncoderCraftApp {
         // app's panels and the runtime's parts always agree.
         self.tokens = Tokens::for_brightness(self.brightness.resolve(crate::theme::system_is_dark(ui.ctx())));
         apply_theme(ui.ctx(), &self.tokens);
+        // The file dialogs that answered since the last frame, before anything asks for another.
+        self.run_file_dialog_answers(ui.ctx());
         self.run_pending_menu_commands();
 
         let ctx = ui.ctx().clone();
@@ -1355,6 +1374,8 @@ impl EncoderCraftApp {
         crate::updates_ui::tick(self, &ctx);
         crate::updates_ui::show(self, &ctx);
         self.dialogs.run(ui);
+        // What the panels asked for this frame; the desktop app shows it after the frame.
+        self.take_panel_dialog_requests();
     }
 
     /// Help ▸ System Compatibility Report's window, and what came of Help ▸ Reveal Log Files.

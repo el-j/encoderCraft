@@ -6,6 +6,7 @@ use egui::{RichText, Ui};
 use encodercraft_core::{ContainerType, CraftJobSpec, JobPriority, JobStatus, SourceDescriptor};
 use encodercraft_engine::{QueueManager, QueuedJob, cmd::CommandRegistry};
 
+use crate::file_dialogs::{self, FileDialog, first};
 use crate::icons;
 use crate::theme::Tokens;
 
@@ -96,6 +97,22 @@ impl Default for QueueColumnSettings {
             bitrate: QueueColumnWidths::BITRATE,
         }
     }
+}
+
+/// Asks where an identified output target goes; the chosen path updates only that target's path on a later frame.
+fn ask_output_path(file_name: &str, job_id: String, target_id: String) {
+    let owner = file_dialogs::Owner::of(("output path", &job_id, &target_id));
+    file_dialogs::ask_for(owner, FileDialog::save().file_name(file_name), move |app, paths| {
+        if let Some(new_path) = first(paths) {
+            execute_queue_command(
+                &mut app.queue_state,
+                &app.engine_commands,
+                &app.queue_mgr,
+                "queue.update_output_target_path",
+                serde_json::json!({ "jobId": job_id, "targetId": target_id, "outputPath": new_path }),
+            );
+        }
+    });
 }
 
 fn execute_queue_command(
@@ -1518,18 +1535,8 @@ fn render_grouped_job_row(
                             ui.label(RichText::new("⚠ Duplicate").small().color(tokens.status_failed))
                                 .on_hover_text("Warning: this output path is shared by another job and will be overwritten!");
                         }
-                        if out_link.clicked()
-                            && let Some(new_path) = rfd::FileDialog::new().set_file_name(path_str).save_file()
-                        {
-                            let mut updated = t.clone();
-                            updated.output_path = new_path;
-                            execute_queue_command(
-                                state,
-                                commands,
-                                queue_mgr,
-                                "queue.update_output_target",
-                                serde_json::json!({ "jobId": job_id, "targetIndex": 0, "target": updated }),
-                            );
+                        if out_link.clicked() {
+                            ask_output_path(path_str, job_id.clone(), t.target_id.clone());
                         }
                     }
                 } else {
@@ -1743,18 +1750,8 @@ fn render_grouped_job_row(
                             ui.label(RichText::new("⚠ Duplicate").small().color(tokens.status_failed))
                                 .on_hover_text("Warning: this output path is shared by another job and will be overwritten!");
                         }
-                        if out_link.clicked()
-                            && let Some(new_path) = rfd::FileDialog::new().set_file_name(path_str).save_file()
-                        {
-                            let mut updated = target.clone();
-                            updated.output_path = new_path;
-                            execute_queue_command(
-                                state,
-                                commands,
-                                queue_mgr,
-                                "queue.update_output_target",
-                                serde_json::json!({ "jobId": job_id, "targetIndex": idx, "target": updated }),
-                            );
+                        if out_link.clicked() {
+                            ask_output_path(path_str, job_id.clone(), target.target_id.clone());
                         }
 
                         out_link.context_menu(|ui| {
@@ -1927,17 +1924,20 @@ fn render_job_context_menu(
                 }
             }
             crate::commands::AppCommand::ExportSettings => {
-                if let Some(value) = execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id }))
-                    && let Some(path) = rfd::FileDialog::new().set_title("Export Job Settings").set_file_name("encodercraft-job.json").save_file()
-                {
-                    let result = serde_json::to_vec_pretty(&value)
-                        .map_err(|error| error.to_string())
-                        .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()));
-                    if let Err(error) = result {
-                        state.status_message = Some(format!("Could not export job settings: {error}"));
-                    } else {
-                        state.status_message = Some(format!("Exported job settings to {}", path.display()));
-                    }
+                if let Some(value) = execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id })) {
+                    let dialog = FileDialog::save().title("Export Job Settings").file_name("encodercraft-job.json");
+                    file_dialogs::ask_for(file_dialogs::Owner::of(("export job settings", &job.spec.job_id)), dialog, move |app, paths| {
+                        let Some(path) = first(paths) else {
+                            return;
+                        };
+                        let result = serde_json::to_vec_pretty(&value)
+                            .map_err(|error| error.to_string())
+                            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()));
+                        app.queue_state.status_message = Some(match result {
+                            Err(error) => format!("Could not export job settings: {error}"),
+                            Ok(()) => format!("Exported job settings to {}", path.display()),
+                        });
+                    });
                 }
             }
             crate::commands::AppCommand::ResetSelected | crate::commands::AppCommand::RemoveSelected => {
@@ -2005,9 +2005,19 @@ fn render_job_context_menu(
                     ui.close();
                     continue;
                 };
-                if let Some(folder) = rfd::FileDialog::new().set_title("Select Output Directory").pick_folder() {
-                    execute_queue_command(state, commands, queue_mgr, command_id, serde_json::json!({ "jobIds": selected_ids, "outputDir": folder }));
-                }
+                let job_ids = selected_ids.clone();
+                let owner = file_dialogs::Owner::of(("set destination", &job_ids));
+                file_dialogs::ask_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                    if let Some(folder) = first(paths) {
+                        execute_queue_command(
+                            &mut app.queue_state,
+                            &app.engine_commands,
+                            &app.queue_mgr,
+                            command_id,
+                            serde_json::json!({ "jobIds": job_ids, "outputDir": folder }),
+                        );
+                    }
+                });
             }
             crate::commands::AppCommand::SourceProperties => {
                 if let Some(ref path) = src_path {
@@ -2107,6 +2117,19 @@ mod tests {
         j.status = status;
         j.progress_percent = pct;
         j
+    }
+
+    #[test]
+    fn two_targets_asking_for_the_same_output_name_each_get_a_dialog() {
+        let mut app = crate::EncoderCraftApp::new(
+            Arc::new(QueueManager::new_in_memory()),
+            Arc::new(std::sync::Mutex::new(encodercraft_presets::PresetRegistry::default())),
+        );
+        ask_output_path("output.mp4", "job".into(), "target-1".into());
+        ask_output_path("output.mp4", "job".into(), "target-2".into());
+        ask_output_path("output.mp4", "job".into(), "target-1".into());
+        app.take_panel_dialog_requests();
+        assert_eq!(app.file_dialogs_mut().pending(), 2, "target-2 keeps its own dialog; target-1's second ask raises its first");
     }
 
     #[test]

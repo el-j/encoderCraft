@@ -11,6 +11,7 @@ use encodercraft_geom::ScaleMode;
 use encodercraft_pipeline::SourceInventory;
 use encodercraft_source::MediaProbe;
 
+use crate::file_dialogs::{self, FileDialog, first};
 use crate::preview_decoder::{PreviewDecoder, PreviewEvent};
 use crate::queue_panel::{INLINE_CONTAINERS, default_preset_for_container, presets_for_container};
 use crate::theme::Tokens;
@@ -371,6 +372,15 @@ pub fn format_timecode(frame: u64, fps: f64) -> String {
 }
 
 /// Renders the export settings inspector modal window.
+/// The output target of the job the inspector edits, for a file dialog's answer that comes on a later frame.
+fn editing_target<'a>(state: &'a mut InspectorState, job_id: &str, target_id: &str) -> Option<&'a mut OutputTarget> {
+    let spec = state.job_spec.as_mut()?;
+    if spec.job_id != job_id {
+        return None;
+    }
+    spec.targets.iter_mut().find(|target| target.target_id == target_id)
+}
+
 pub fn render_inspector_modal(ctx: &egui::Context, state: &mut InspectorState, tokens: &Tokens, on_save: &mut Option<CraftJobSpec>) {
     if !state.is_open {
         return;
@@ -865,6 +875,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
 fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut CraftJobSpec, tokens: &Tokens) {
     let source = source_container(spec);
     refresh_inventory(state, spec, source);
+    let job_id = spec.job_id.clone();
     let destinations = destination_options(source);
     let targets = &mut spec.targets;
     let target = match targets.first_mut() {
@@ -943,10 +954,17 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
         ui.label(RichText::new("Output Name:").strong());
         let file_name = target.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("output.mp4");
         let link = ui.link(RichText::new(file_name).color(tokens.accent_primary)).on_hover_text(target.output_path.display().to_string());
-        if link.clicked()
-            && let Some(new_path) = rfd::FileDialog::new().set_file_name(file_name).save_file()
-        {
-            target.output_path = new_path;
+        if link.clicked() {
+            let callback_job_id = job_id.clone();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::save().file_name(file_name), move |app, paths| {
+                if let Some(new_path) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.output_path = new_path;
+                }
+            });
         }
     });
 
@@ -1017,9 +1035,9 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
         InspectorTab::Cad => render_layers_tab(ui, "CAD Layers", &mut target.selection, &state.inventory),
         InspectorTab::Layers => render_layers_tab(ui, "Image Layers", &mut target.selection, &state.inventory),
         InspectorTab::Audio => render_audio_tab(ui, target, state),
-        InspectorTab::Effects => render_effects_tab(ui, target),
-        InspectorTab::Captions => render_captions_tab(ui, target),
-        InspectorTab::Publish => render_publish_tab(ui, target, state),
+        InspectorTab::Effects => render_effects_tab(ui, target, &job_id),
+        InspectorTab::Captions => render_captions_tab(ui, target, &job_id),
+        InspectorTab::Publish => render_publish_tab(ui, target, state, &job_id),
         InspectorTab::Loudness => render_loudness_tab(ui, target),
         InspectorTab::Metadata => render_metadata_tab(ui, &mut spec.client_info, target),
     });
@@ -1797,7 +1815,7 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     }
 }
 
-fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
+fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
     ui.heading("Effects, Overlays & 3D LUTs");
     ui.add_space(4.0);
 
@@ -1910,10 +1928,18 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
                 if ui.text_edit_singleline(&mut wm_str).changed() {
                     wm_cfg.path = if wm_str.trim().is_empty() { None } else { Some(PathBuf::from(wm_str.trim())) };
                 }
-                if ui.button("Browse...").clicked()
-                    && let Some(file) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp"]).pick_file()
-                {
-                    wm_cfg.path = Some(file);
+                if ui.button("Browse...").clicked() {
+                    let callback_job_id = job_id.to_owned();
+                    let target_id = target.target_id.clone();
+                    let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+                    let dialog = FileDialog::open().filter("Image", &["png", "jpg", "jpeg", "webp"]);
+                    file_dialogs::ask_for(owner, dialog, move |app, paths| {
+                        if let Some(file) = first(paths)
+                            && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                        {
+                            target.watermark.get_or_insert_with(Default::default).path = Some(file);
+                        }
+                    });
                 }
             });
             ui.horizontal(|ui| {
@@ -2007,10 +2033,18 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
         if ui.text_edit_singleline(&mut lut_str).changed() {
             target.lut_path = if lut_str.trim().is_empty() { None } else { Some(PathBuf::from(lut_str.trim())) };
         }
-        if ui.button("Browse...").clicked()
-            && let Some(file) = rfd::FileDialog::new().add_filter("3D LUT / Look", &["cube", "3dl", "look"]).pick_file()
-        {
-            target.lut_path = Some(file);
+        if ui.button("Browse...").clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            let dialog = FileDialog::open().filter("3D LUT / Look", &["cube", "3dl", "look"]);
+            file_dialogs::ask_for(owner, dialog, move |app, paths| {
+                if let Some(file) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.lut_path = Some(file);
+                }
+            });
         }
     });
 
@@ -2024,10 +2058,17 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
         if ui.text_edit_singleline(&mut icc_str).changed() {
             target.icc_profile_path = if icc_str.trim().is_empty() { None } else { Some(PathBuf::from(icc_str.trim())) };
         }
-        if ui.button("Browse...").clicked()
-            && let Some(file) = rfd::FileDialog::new().add_filter("ICC Profile", &["icc", "icm"]).pick_file()
-        {
-            target.icc_profile_path = Some(file);
+        if ui.button("Browse...").clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::open().filter("ICC Profile", &["icc", "icm"]), move |app, paths| {
+                if let Some(file) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.icc_profile_path = Some(file);
+                }
+            });
         }
     });
 
@@ -2052,7 +2093,7 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     }
 }
 
-fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget) {
+fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
     ui.heading("Closed Captions & Subtitles");
     ui.add_space(4.0);
 
@@ -2062,12 +2103,18 @@ fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget) {
         if ui.text_edit_singleline(&mut cap_str).changed() {
             target.caption_path = if cap_str.trim().is_empty() { None } else { Some(PathBuf::from(cap_str.trim())) };
         }
-        if ui.button("Browse...").clicked()
-            && let Some(file) = rfd::FileDialog::new()
-                .add_filter("Captions", &["srt", "vtt", "scc", "mcc", "ttml", "dfxp", "ass", "ssa", "stl", "pjs", "rt", "js"])
-                .pick_file()
-        {
-            target.caption_path = Some(file);
+        if ui.button("Browse...").clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            let dialog = FileDialog::open().filter("Captions", &["srt", "vtt", "scc", "mcc", "ttml", "dfxp", "ass", "ssa", "stl", "pjs", "rt", "js"]);
+            file_dialogs::ask_for(owner, dialog, move |app, paths| {
+                if let Some(file) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.caption_path = Some(file);
+                }
+            });
         }
     });
 
@@ -2104,7 +2151,7 @@ fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget) {
     });
 }
 
-fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState) {
+fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState, job_id: &str) {
     ui.heading("Publish & Post-Encode Actions");
     ui.add_space(4.0);
 
@@ -2112,11 +2159,18 @@ fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspec
         ui.label("Destination Folder:");
         let folder_str = target.output_path.parent().and_then(|p| p.to_str()).unwrap_or("");
         ui.label(RichText::new(folder_str).monospace().small());
-        if ui.button("Choose...").clicked()
-            && let Some(folder) = rfd::FileDialog::new().set_title("Choose Destination Directory").pick_folder()
-        {
-            let file_name = target.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("output.mp4");
-            target.output_path = folder.join(file_name);
+        if ui.button("Choose...").clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::folder().title("Choose Destination Directory"), move |app, paths| {
+                if let Some(folder) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    let file_name = target.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("output.mp4");
+                    target.output_path = folder.join(file_name);
+                }
+            });
         }
     });
 
@@ -2408,10 +2462,28 @@ mod tests {
         assert_eq!(state.compare_split_fraction, 0.65);
 
         egui::__run_test_ui(|ui| {
-            render_effects_tab(ui, &mut target);
+            render_effects_tab(ui, &mut target, "job");
         });
 
         assert!(target.burn_timecode || target.timecode_overlay.is_some() || !target.preset_name.is_empty());
+    }
+
+    #[test]
+    fn file_dialog_answer_only_edits_the_original_job() {
+        let mut state = InspectorState {
+            job_spec: Some(CraftJobSpec {
+                version: "1.0".into(),
+                job_id: "new-job".into(),
+                client_info: encodercraft_core::ClientInfo { app_name: "test".into(), app_version: "1.0".into(), pid: 1, user_notes: None },
+                priority: encodercraft_core::JobPriority::Normal,
+                start_policy: encodercraft_core::StartPolicy::AutoStart,
+                source: SourceDescriptor::File { path: PathBuf::from("input.mov"), start_tick: None, duration_ticks: None, timebase: None },
+                targets: vec![OutputTarget { target_id: "target-1".into(), output_path: PathBuf::from("new.mp4"), ..Default::default() }],
+            }),
+            ..Default::default()
+        };
+
+        assert!(editing_target(&mut state, "old-job", "target-1").is_none());
     }
 
     #[test]

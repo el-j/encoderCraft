@@ -446,6 +446,27 @@ impl CommandRegistry {
         ));
 
         self.register(CommandSpec::new(
+            "queue.update_output_target_path",
+            "Update Output Target Path",
+            "Updates only the output path of an identified output target",
+            |q, params| {
+                let job_id =
+                    params.get("jobId").and_then(Value::as_str).ok_or_else(|| EncoderError::InvalidJobSpec("missing 'jobId' parameter".into()))?;
+                let target_id = params
+                    .get("targetId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| EncoderError::InvalidJobSpec("missing 'targetId' parameter".into()))?;
+                let output_path = params
+                    .get("outputPath")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .ok_or_else(|| EncoderError::InvalidJobSpec("missing or invalid 'outputPath' parameter".into()))?;
+                q.update_output_target_path(job_id, target_id, output_path)?;
+                Ok(serde_json::json!({ "success": true, "jobId": job_id, "targetId": target_id }))
+            },
+        ));
+
+        self.register(CommandSpec::new(
             "queue.duplicate_spec",
             "Prepare Job Duplicate",
             "Builds a duplicate job specification without submitting it",
