@@ -101,7 +101,8 @@ impl Default for QueueColumnSettings {
 
 /// Asks where an identified output target goes; the chosen path updates only that target's path on a later frame.
 fn ask_output_path(file_name: &str, job_id: String, target_id: String) {
-    file_dialogs::ask(FileDialog::save().file_name(file_name), move |app, paths| {
+    let owner = file_dialogs::Owner::of(("output path", &job_id, &target_id));
+    file_dialogs::ask_for(owner, FileDialog::save().file_name(file_name), move |app, paths| {
         if let Some(new_path) = first(paths) {
             execute_queue_command(
                 &mut app.queue_state,
@@ -1925,7 +1926,7 @@ fn render_job_context_menu(
             crate::commands::AppCommand::ExportSettings => {
                 if let Some(value) = execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id })) {
                     let dialog = FileDialog::save().title("Export Job Settings").file_name("encodercraft-job.json");
-                    file_dialogs::ask(dialog, move |app, paths| {
+                    file_dialogs::ask_for(file_dialogs::Owner::of(("export job settings", &job.spec.job_id)), dialog, move |app, paths| {
                         let Some(path) = first(paths) else {
                             return;
                         };
@@ -2005,7 +2006,8 @@ fn render_job_context_menu(
                     continue;
                 };
                 let job_ids = selected_ids.clone();
-                file_dialogs::ask(FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                let owner = file_dialogs::Owner::of(("set destination", &job_ids));
+                file_dialogs::ask_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
                     if let Some(folder) = first(paths) {
                         execute_queue_command(
                             &mut app.queue_state,
@@ -2115,6 +2117,19 @@ mod tests {
         j.status = status;
         j.progress_percent = pct;
         j
+    }
+
+    #[test]
+    fn two_targets_asking_for_the_same_output_name_each_get_a_dialog() {
+        let mut app = crate::EncoderCraftApp::new(
+            Arc::new(QueueManager::new_in_memory()),
+            Arc::new(std::sync::Mutex::new(encodercraft_presets::PresetRegistry::default())),
+        );
+        ask_output_path("output.mp4", "job".into(), "target-1".into());
+        ask_output_path("output.mp4", "job".into(), "target-2".into());
+        ask_output_path("output.mp4", "job".into(), "target-1".into());
+        app.take_panel_dialog_requests();
+        assert_eq!(app.file_dialogs_mut().pending(), 2, "target-2 keeps its own dialog; target-1's second ask raises its first");
     }
 
     #[test]

@@ -554,7 +554,8 @@ impl EncoderCraftApp {
                 self.stitch_state.open_for_jobs(ids, &all_jobs);
             }
             C::SetDestination => {
-                self.ask_file(FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                let owner = crate::file_dialogs::Owner::of(("set destination", &ids));
+                self.ask_file_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
                     if let Some(folder) = first(paths) {
                         app.dispatch_app_command_value(command, serde_json::json!({ "jobIds": ids, "outputDir": folder }));
                     }

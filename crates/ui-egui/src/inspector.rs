@@ -957,7 +957,8 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
         if link.clicked() {
             let callback_job_id = job_id.clone();
             let target_id = target.target_id.clone();
-            file_dialogs::ask(FileDialog::save().file_name(file_name), move |app, paths| {
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::save().file_name(file_name), move |app, paths| {
                 if let Some(new_path) = first(paths)
                     && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
                 {
@@ -1930,7 +1931,9 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
                 if ui.button("Browse...").clicked() {
                     let callback_job_id = job_id.to_owned();
                     let target_id = target.target_id.clone();
-                    file_dialogs::ask(FileDialog::open().filter("Image", &["png", "jpg", "jpeg", "webp"]), move |app, paths| {
+                    let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+                    let dialog = FileDialog::open().filter("Image", &["png", "jpg", "jpeg", "webp"]);
+                    file_dialogs::ask_for(owner, dialog, move |app, paths| {
                         if let Some(file) = first(paths)
                             && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
                         {
@@ -2033,7 +2036,9 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
         if ui.button("Browse...").clicked() {
             let callback_job_id = job_id.to_owned();
             let target_id = target.target_id.clone();
-            file_dialogs::ask(FileDialog::open().filter("3D LUT / Look", &["cube", "3dl", "look"]), move |app, paths| {
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            let dialog = FileDialog::open().filter("3D LUT / Look", &["cube", "3dl", "look"]);
+            file_dialogs::ask_for(owner, dialog, move |app, paths| {
                 if let Some(file) = first(paths)
                     && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
                 {
@@ -2056,7 +2061,8 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
         if ui.button("Browse...").clicked() {
             let callback_job_id = job_id.to_owned();
             let target_id = target.target_id.clone();
-            file_dialogs::ask(FileDialog::open().filter("ICC Profile", &["icc", "icm"]), move |app, paths| {
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::open().filter("ICC Profile", &["icc", "icm"]), move |app, paths| {
                 if let Some(file) = first(paths)
                     && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
                 {
@@ -2100,8 +2106,9 @@ fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
         if ui.button("Browse...").clicked() {
             let callback_job_id = job_id.to_owned();
             let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
             let dialog = FileDialog::open().filter("Captions", &["srt", "vtt", "scc", "mcc", "ttml", "dfxp", "ass", "ssa", "stl", "pjs", "rt", "js"]);
-            file_dialogs::ask(dialog, move |app, paths| {
+            file_dialogs::ask_for(owner, dialog, move |app, paths| {
                 if let Some(file) = first(paths)
                     && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
                 {
@@ -2155,7 +2162,8 @@ fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspec
         if ui.button("Choose...").clicked() {
             let callback_job_id = job_id.to_owned();
             let target_id = target.target_id.clone();
-            file_dialogs::ask(FileDialog::folder().title("Choose Destination Directory"), move |app, paths| {
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::folder().title("Choose Destination Directory"), move |app, paths| {
                 if let Some(folder) = first(paths)
                     && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
                 {

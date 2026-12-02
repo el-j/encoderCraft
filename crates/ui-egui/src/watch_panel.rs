@@ -182,7 +182,8 @@ pub fn render_watch_panel(
                                 .clicked()
                             {
                                 let id = cfg.id.clone();
-                                file_dialogs::ask(FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                                let owner = file_dialogs::Owner::of(("watch output", &id));
+                                file_dialogs::ask_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
                                     if let Some(new_out) = first(paths)
                                         && let Some(cfg) = app.watch_state.configs.iter_mut().find(|cfg| cfg.id == id)
                                     {
@@ -258,7 +259,9 @@ pub fn render_watch_panel(
 
                             if icons::button_with_label(ui, icons::Icon::Folder, "Subfolder...", false, tokens, "Custom target directory").clicked() {
                                 let id = cfg_id.clone();
-                                file_dialogs::ask(FileDialog::folder().title("Select Target Output Subdirectory"), move |app, paths| {
+                                let owner = file_dialogs::Owner::of(("watch target", &id, t_idx));
+                                let dialog = FileDialog::folder().title("Select Target Output Subdirectory");
+                                file_dialogs::ask_for(owner, dialog, move |app, paths| {
                                     if let Some(picked) = first(paths)
                                         && let Some(target) =
                                             app.watch_state.configs.iter_mut().find(|cfg| cfg.id == id).and_then(|cfg| cfg.targets.get_mut(t_idx))

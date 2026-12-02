@@ -9,12 +9,17 @@
 //! - a panel, which only holds its own state, calls [`ask`]. The request waits on this thread until the app takes it at
 //!   the end of the frame.
 //!
+//! A dialog asked for on behalf of one row (a job, an output target, a watch folder) goes through
+//! [`EncoderCraftApp::ask_file_for`] or [`ask_for`], with that row's identity as its owner.
+//!
 //! The desktop app shows the next dialog after the frame ([`EncoderCraftApp::show_pending_dialogs`]), and the
 //! continuation runs with the chosen paths at the start of a later frame. It gets none after Cancel, or when no dialog
-//! could be shown (and the app says why). Asking again for the dialog that is already waiting or showing brings it to
-//! the front instead of queuing a second one.
+//! could be shown (and the app says why). Asking again for the dialog that is already waiting or showing, from the same
+//! code and for the same owner, brings it to the front instead of queuing a second one. Two rows asking for the same
+//! dialog from the same code each get their own.
 
 use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::Location;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -27,11 +32,30 @@ use crate::EncoderCraftApp;
 /// What runs with the chosen paths: none after Cancel or when no dialog could be shown.
 pub type Then = Box<dyn FnOnce(&mut EncoderCraftApp, Vec<PathBuf>)>;
 
-/// Which dialog was asked for, and by which code: asking again with both the same raises the one already asked for.
+/// Which dialog was asked for, by which code and for what: asking again with all three the same raises the one already
+/// asked for.
 #[derive(Clone, Debug, PartialEq)]
 struct AskKey {
     request: Request,
     origin: &'static Location<'static>,
+    owner: Owner,
+}
+
+/// The row a dialog's answer is for (a job, an output target, a watch folder), so that the same dialog asked for by the
+/// same code for two rows gets one for each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Owner(Option<u64>);
+
+impl Owner {
+    /// No row: a dialog that has only one place in the app.
+    pub const NONE: Self = Self(None);
+
+    /// The row named by `key`, such as a job ID and a target ID.
+    pub fn of(key: impl Hash) -> Self {
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        Self(Some(hasher.finish()))
+    }
 }
 
 /// A dialog's continuation.
@@ -48,7 +72,14 @@ thread_local! {
 /// Asks for `dialog` from a panel; `then` runs with the chosen paths on a later frame. See the module docs.
 #[track_caller]
 pub fn ask(dialog: FileDialog, then: impl FnOnce(&mut EncoderCraftApp, Vec<PathBuf>) + 'static) {
-    let key = AskKey { request: Request::File(dialog), origin: Location::caller() };
+    ask_for(Owner::NONE, dialog, then);
+}
+
+/// Asks for `dialog` from a panel on behalf of `owner`, the row the answer is for ([`Owner::of`] its job, target or
+/// watch folder ID). The same code asking for the same dialog for another owner queues a dialog of its own.
+#[track_caller]
+pub fn ask_for(owner: Owner, dialog: FileDialog, then: impl FnOnce(&mut EncoderCraftApp, Vec<PathBuf>) + 'static) {
+    let key = AskKey { request: Request::File(dialog), origin: Location::caller(), owner };
     FROM_PANELS.with(|asked| asked.borrow_mut().push((key, Box::new(then))));
 }
 
@@ -121,7 +152,14 @@ impl EncoderCraftApp {
     /// same code already asked for the same dialog and it hasn't answered yet.
     #[track_caller]
     pub(crate) fn ask_file(&mut self, dialog: FileDialog, then: impl FnOnce(&mut EncoderCraftApp, Vec<PathBuf>) + 'static) -> bool {
-        let key = AskKey { request: Request::File(dialog), origin: Location::caller() };
+        self.ask_file_for(Owner::NONE, dialog, then)
+    }
+
+    /// [`Self::ask_file`] on behalf of `owner`, the row or the jobs the answer is for: the same dialog from the same code
+    /// for another owner is queued on its own.
+    #[track_caller]
+    pub(crate) fn ask_file_for(&mut self, owner: Owner, dialog: FileDialog, then: impl FnOnce(&mut EncoderCraftApp, Vec<PathBuf>) + 'static) -> bool {
+        let key = AskKey { request: Request::File(dialog), origin: Location::caller(), owner };
         self.file_dialogs.queue(key, Box::new(then))
     }
 
@@ -222,6 +260,35 @@ mod tests {
             app.ask_file(FileDialog::open(), |_, _| {});
         }
         assert_eq!(app.file_dialogs.pending(), 1);
+        settle(&mut app);
+        assert_eq!(app.file_dialogs.pending(), 0);
+    }
+
+    #[test]
+    fn the_same_dialog_from_the_same_code_for_two_rows_queues_one_for_each() {
+        let mut app = app_answering(Answer::Paths(vec![PathBuf::from("chosen")]));
+        let got = Rc::new(RefCell::new(Vec::new()));
+        // One call site, as a panel drawing its rows reaches it: the first row asks twice, the second row once.
+        for row in ["first row", "second row", "first row"] {
+            let seen = Rc::clone(&got);
+            ask_for(Owner::of(row), FileDialog::folder().title("Select Output Directory"), move |_, paths| {
+                seen.borrow_mut().push((row, paths));
+            });
+        }
+        app.take_panel_dialog_requests();
+        assert_eq!(app.file_dialogs.pending(), 2, "the second row keeps its own dialog; the first row's second ask raises its first");
+        settle(&mut app);
+        let chosen = vec![PathBuf::from("chosen")];
+        assert_eq!(*got.borrow(), vec![("first row", chosen.clone()), ("second row", chosen)]);
+    }
+
+    #[test]
+    fn the_app_asking_the_same_dialog_for_two_owners_queues_one_for_each() {
+        let mut app = app_answering(Answer::Cancelled);
+        for jobs in [["job-1"], ["job-2"], ["job-1"]] {
+            app.ask_file_for(Owner::of(jobs), FileDialog::folder(), |_, _| {});
+        }
+        assert_eq!(app.file_dialogs.pending(), 2);
         settle(&mut app);
         assert_eq!(app.file_dialogs.pending(), 0);
     }
