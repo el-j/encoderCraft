@@ -1,6 +1,6 @@
 //! One encoderCraft per user: a later launch (files opened with encoderCraft, dropped on its executable or named on
 //! the command line) hands them to the encoderCraft already running and ends, instead of opening a second window that
-//! would load and rewrite the same queue journal. A launch without files only brings the running window forward.
+//! would load and rewrite the same queue journal. A launch without files only asks the running window to come forward.
 //!
 //! Through craft-libs' local IPC between Craft apps (craft-ipc, Craft Link):
 //!
@@ -8,11 +8,13 @@
 //!   owner-only descriptor on Windows, a 0600 Unix socket elsewhere), with a fresh token;
 //! - a later launch finds the record there, authenticates with the token and sends `app.activate` with the files'
 //!   absolute paths (`{"open": {"paths": [...]}}`);
-//! - the running encoderCraft takes the request on the UI's next pass: the window comes forward and the files join the
-//!   queue as Add Media does.
+//! - the running encoderCraft takes the request on the UI's next pass: it asks for its window to be restored and
+//!   focused ([`ask_to_come_forward`]), and the files join the queue as Add Media does.
 //!
-//! On Windows the system may flash the taskbar button instead of raising the window: the launch doesn't pass its
-//! right to take the foreground, which needs a platform call encoderCraft doesn't make yet.
+//! Coming forward is a request to the system, not a promise: the system decides which window takes the foreground. On
+//! Windows it often only flashes the taskbar button, because the later launch doesn't hand over its own right to take
+//! the foreground (`AllowSetForegroundWindow`); that needs a platform call encoderCraft doesn't make. The files are
+//! added either way.
 
 use std::fs::{File, OpenOptions};
 use std::path::PathBuf;
@@ -177,19 +179,33 @@ impl crate::EncoderCraftApp {
         }
     }
 
-    /// The requests later launches made since the last pass: the window comes forward, and their files join the queue.
+    /// The requests later launches made since the last pass: the window asks to come forward, once for all of them, and
+    /// their files join the queue.
     pub(crate) fn answer_later_launches(&mut self, ctx: &egui::Context) {
         let requests = match &self.instance {
             Some(instance) => instance.take(),
             None => return,
         };
+        if requests.is_empty() {
+            return;
+        }
+        ask_to_come_forward(ctx);
         for request in requests {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.open_paths(request.paths);
         }
     }
 }
+
+/// Asks for the window to be restored if minimized and to take the focus. The system may refuse the focus (see the
+/// module docs), so nothing after this counts on it.
+fn ask_to_come_forward(ctx: &egui::Context) {
+    for command in COME_FORWARD {
+        ctx.send_viewport_cmd(command);
+    }
+}
+
+/// What [`ask_to_come_forward`] sends, in order.
+const COME_FORWARD: [egui::ViewportCommand; 2] = [egui::ViewportCommand::Minimized(false), egui::ViewportCommand::Focus];
 
 /// `app.activate` from a later launch: its request goes to the UI, which is woken for it. The window comes forward on
 /// that pass, so the system decides whether it takes the focus ("requested").
@@ -248,6 +264,13 @@ impl Frames for NoFrames {
 mod tests {
     use super::*;
 
+    /// The commands a pass of `app.answer_later_launches` sent to the main window.
+    fn commands_of_a_pass(ctx: &egui::Context, app: &mut crate::EncoderCraftApp) -> Vec<egui::ViewportCommand> {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.answer_later_launches(ui.ctx()));
+        output.textures_delta.clear();
+        output.viewport_output.get(&egui::ViewportId::ROOT).map(|viewport| viewport.commands.clone()).unwrap_or_default()
+    }
+
     /// The requests of `instance`, waiting a moment for them: the server takes `app.activate` on its own threads.
     fn requests(instance: &Instance) -> Vec<Request> {
         for _ in 0..100 {
@@ -297,7 +320,23 @@ mod tests {
         assert!(!hand_off_in(&dir, std::slice::from_ref(&clip), std::process::id()), "a launch never hands off to itself");
         assert!(instance.take().is_empty());
 
-        drop(instance);
+        // The window only asks to come forward (restored, then focused, through egui), once for all the launches since
+        // the last pass. It makes no platform call that would force the foreground. `app.activate` has put a request
+        // in the inbox by the time a launch gets its answer.
+        let mut app = crate::EncoderCraftApp::new(
+            Arc::new(encodercraft_engine::QueueManager::new_in_memory()),
+            Arc::new(Mutex::new(encodercraft_presets::PresetRegistry::default())),
+        );
+        // egui's own first pass sets the theme; the passes that count come after it.
+        let _ = commands_of_a_pass(&ctx, &mut app);
+        assert!(commands_of_a_pass(&ctx, &mut app).is_empty(), "nothing to answer without an instance");
+        app.instance = Some(instance);
+        assert!(hand_off_in(&dir, &[], later));
+        assert!(hand_off_in(&dir, &[], later));
+        assert_eq!(commands_of_a_pass(&ctx, &mut app), COME_FORWARD);
+        assert!(commands_of_a_pass(&ctx, &mut app).is_empty(), "nothing more until another launch");
+
+        drop(app);
         assert!(!hand_off_in(&dir, std::slice::from_ref(&clip), later), "gone: the next launch starts by itself");
         let _ = std::fs::remove_dir_all(&folder);
     }
