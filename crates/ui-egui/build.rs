@@ -5,6 +5,7 @@ const WEB_FONTS: &[(&str, &str)] = &[
     ("BIZ UDPGothic", "Regular"),
     ("BIZ UDPGothic", "Bold"),
     ("NanumGothic", "Regular"),
+    ("Noto Sans Hebrew", "Regular"),
     ("Noto Sans Symbols", "Regular"),
     ("Noto Sans Symbols 2", "Regular"),
 ];
