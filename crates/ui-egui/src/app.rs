@@ -13,6 +13,7 @@ use encodercraft_engine::{LossyConversion, LossyConversionKey, QueueManager};
 use encodercraft_presets::PresetRegistry;
 
 use crate::file_dialogs::{FileDialog, first};
+use crate::i18n::tl;
 use crate::icons;
 use crate::inspector::{InspectorState, render_inspector_modal};
 use crate::log_dialog::{LogDialogState, render_log_dialog};
@@ -1193,9 +1194,12 @@ impl EncoderCraftApp {
                 let watch_count = self.watch_state.configs.iter().filter(|c| c.enabled).count();
 
                 ui.label(
-                    RichText::new(format!("Queue: {} jobs ({} finished) · Watch Folders: {} active", jobs.len(), completed_count, watch_count))
-                        .small()
-                        .color(self.tokens.text_dim),
+                    RichText::new(crate::i18n::fill(
+                        "Queue: {jobs} jobs ({finished} finished) · Watch Folders: {watching} active",
+                        &[("jobs", &jobs.len().to_string()), ("finished", &completed_count.to_string()), ("watching", &watch_count.to_string())],
+                    ))
+                    .small()
+                    .color(self.tokens.text_dim),
                 );
                 if let Some(message) = &self.conversion_status {
                     ui.separator();
@@ -1203,7 +1207,7 @@ impl EncoderCraftApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Pure Rust · Memory Safe · Parity Ready").small().color(self.tokens.text_dim));
+                    ui.label(RichText::new(tl!("Pure Rust · Memory Safe · Parity Ready")).small().color(self.tokens.text_dim));
                 });
             });
         });

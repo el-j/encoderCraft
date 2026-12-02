@@ -9,6 +9,7 @@ use egui::{RichText, Ui};
 use encodercraft_core::{JobStatus, SourceDescriptor};
 use encodercraft_engine::{QueueManager, QueuedJob};
 
+use crate::i18n::tl;
 use crate::preview_decoder::{PreviewDecoder, PreviewEvent};
 use crate::theme::Tokens;
 
@@ -91,7 +92,7 @@ fn source_name(source: &SourceDescriptor) -> String {
         SourceDescriptor::File { path, .. } => {
             path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
         }
-        SourceDescriptor::StitchedClips { .. } => "Stitched Sequence".into(),
+        SourceDescriptor::StitchedClips { .. } => tl!("Stitched Sequence").into(),
         SourceDescriptor::Pipe { endpoint, .. } => endpoint.clone(),
         SourceDescriptor::ProjectReference { composition_id, .. } => composition_id.clone(),
     }
@@ -155,7 +156,7 @@ pub fn render_encoding_panel(ui: &mut Ui, state: &mut EncodingPanelState, queue:
     if rows.is_empty() {
         state.thumbs.clear();
         ui.centered_and_justified(|ui| {
-            ui.label(RichText::new("Not currently encoding.").color(tokens.text_dim));
+            ui.label(RichText::new(tl!("Not currently encoding.")).color(tokens.text_dim));
         });
         return None;
     }
@@ -186,17 +187,17 @@ pub fn render_encoding_panel(ui: &mut Ui, state: &mut EncodingPanelState, queue:
             });
             ui.add(egui::ProgressBar::new((row.percent / 100.0) as f32).show_percentage());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Elapsed {}", format_duration(row.elapsed))).small());
+                ui.label(RichText::new(crate::i18n::fill("Elapsed {time}", &[("time", &format_duration(row.elapsed))])).small());
                 let remaining = row.remaining.map(format_duration).unwrap_or_else(|| "--:--:--".into());
-                ui.label(RichText::new(format!("Remaining {remaining}")).small());
+                ui.label(RichText::new(crate::i18n::fill("Remaining {time}", &[("time", &remaining)])).small());
                 ui.label(RichText::new(format!("{:.1} fps", row.fps)).small());
                 ui.label(RichText::new(format_bytes(row.output_bytes)).small());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Stop").clicked() {
+                    if ui.button(tl!("Stop")).clicked() {
                         stop = Some(row.job_id.clone());
                     }
                     if row.paused {
-                        ui.label(RichText::new("Paused").small().color(tokens.status_queued));
+                        ui.label(RichText::new(tl!("Paused")).small().color(tokens.status_queued));
                     }
                 });
             });
