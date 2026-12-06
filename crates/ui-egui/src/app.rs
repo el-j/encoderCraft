@@ -247,16 +247,20 @@ impl EncoderCraftApp {
             self.workspace_shortcuts = crate::settings::WorkspaceShortcuts::from_json(&value.to_string());
         }
         self.last_saved_shortcuts = Some(self.workspace_shortcuts.clone());
+        // The messages below are made before the first frame sets the interface language, so set it here: the default
+        // preferences' language until the saved ones load, then theirs.
+        crate::i18n::set_current(crate::i18n::resolve(&self.prefs_state.prefs.language));
         if let Some(value) = self.dispatch_engine_command_value("preferences.get", serde_json::json!({})) {
             match serde_json::from_value(value) {
                 Ok(prefs) => self.prefs_state.prefs = prefs,
                 Err(error) => {
                     log::error!("engine returned invalid preferences: {error}");
-                    self.conversion_status = Some(format!("Could not load preferences: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not load preferences: {error}", &[("error", &error.to_string())]));
                 }
             }
         }
         self.last_saved_prefs = Some(self.prefs_state.prefs.clone());
+        crate::i18n::set_current(crate::i18n::resolve(&self.prefs_state.prefs.language));
         let brightness = Self::brightness_from_theme(&self.prefs_state.prefs.theme);
         self.set_brightness(brightness);
         if let Some(value) = self.dispatch_engine_command_value("watch.list_folders", serde_json::json!({})) {
@@ -264,7 +268,7 @@ impl EncoderCraftApp {
                 Ok(configs) => self.watch_state.configs = configs,
                 Err(error) => {
                     log::error!("engine returned invalid watch folders: {error}");
-                    self.conversion_status = Some(format!("Could not load watch folders: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not load watch folders: {error}", &[("error", &error.to_string())]));
                 }
             }
         }
@@ -274,7 +278,7 @@ impl EncoderCraftApp {
                 Ok(favorites) => self.media_state.model.favorites = favorites,
                 Err(error) => {
                     log::error!("engine returned invalid favorites: {error}");
-                    self.conversion_status = Some(format!("Could not load favorites: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not load favorites: {error}", &[("error", &error.to_string())]));
                 }
             }
         }
@@ -301,7 +305,7 @@ impl EncoderCraftApp {
     }
 
     fn pick_media(&mut self) {
-        self.ask_file(FileDialog::open_many().title("Select Media Files"), |app, files| {
+        self.ask_file(FileDialog::open_many().title(tl!("Select Media Files")), |app, files| {
             for path in files {
                 app.add_file_job(path);
             }
@@ -309,7 +313,7 @@ impl EncoderCraftApp {
     }
 
     fn pick_folder(&mut self) {
-        self.ask_file(FileDialog::folder().title("Select Folder to Add to Queue"), |app, paths| {
+        self.ask_file(FileDialog::folder().title(tl!("Select Folder to Add to Queue")), |app, paths| {
             if let Some(folder) = first(paths) {
                 app.add_file_job(folder);
             }
@@ -330,11 +334,11 @@ impl EncoderCraftApp {
                 if let Some(path) = self.pending_media_item.take() {
                     self.add_file_job(path);
                 } else {
-                    self.conversion_status = Some("No media item is available to add.".into());
+                    self.conversion_status = Some(tl!("No media item is available to add.").into());
                 }
             }
             C::AddStitched => {
-                self.ask_file(FileDialog::open_many().title("Select Clips to Stitch Together"), |app, files| {
+                self.ask_file(FileDialog::open_many().title(tl!("Select Clips to Stitch Together")), |app, files| {
                     if files.len() > 1
                         && let Some(first) = files.first()
                     {
@@ -353,14 +357,17 @@ impl EncoderCraftApp {
                 });
             }
             C::AddWatchFolder => {
-                self.ask_file(FileDialog::folder().title("Select Directory to Watch"), |app, paths| {
+                self.ask_file(FileDialog::folder().title(tl!("Select Directory to Watch")), |app, paths| {
                     let Some(watch_dir) = first(paths) else {
                         return;
                     };
                     if let Some(value) = app.dispatch_app_command_value(C::AddWatchFolder, serde_json::json!({ "watchDir": watch_dir })) {
                         match serde_json::from_value::<encodercraft_watch::WatchFolderConfig>(value) {
                             Ok(config) => app.watch_state.configs.push(config),
-                            Err(error) => app.conversion_status = Some(format!("Could not add watch folder: {error}")),
+                            Err(error) => {
+                                app.conversion_status =
+                                    Some(crate::i18n::fill("Could not add watch folder: {error}", &[("error", &error.to_string())]))
+                            }
                         }
                     }
                     if app.workspaces.current().is_some() {
@@ -389,7 +396,9 @@ impl EncoderCraftApp {
                 if let Some(value) = self.dispatch_app_command_value(C::Preferences, serde_json::json!({})) {
                     match serde_json::from_value(value) {
                         Ok(prefs) => self.prefs_state.prefs = prefs,
-                        Err(error) => self.conversion_status = Some(format!("Could not load preferences: {error}")),
+                        Err(error) => {
+                            self.conversion_status = Some(crate::i18n::fill("Could not load preferences: {error}", &[("error", &error.to_string())]))
+                        }
                     }
                 }
                 self.prefs_state.is_open = !self.prefs_state.is_open;
@@ -414,24 +423,28 @@ impl EncoderCraftApp {
             | C::InspectSettings => self.run_queue_app_command(cmd, ids),
             C::CreatePreset => self.preset_state.editor.open_new(),
             C::ImportPresets => {
-                self.ask_file(FileDialog::open().title("Import Presets").filter("Preset bundle", &["json"]), |app, paths| {
+                self.ask_file(FileDialog::open().title(tl!("Import Presets")).filter(tl!("Preset bundle"), &["json"]), |app, paths| {
                     if let Some(path) = first(paths)
                         && let Some(result) = app.dispatch_app_command_value(C::ImportPresets, serde_json::json!({ "path": path }))
                     {
                         match result.get("importedCount").and_then(serde_json::Value::as_u64) {
-                            Some(count) => app.preset_state.status = Some(format!("Imported {count} preset(s)")),
+                            Some(count) => {
+                                app.preset_state.status = Some(crate::i18n::fill("Imported {count} preset(s)", &[("count", &count.to_string())]))
+                            }
                             None => app.preset_state.status = Some("Preset import returned no imported count.".into()),
                         }
                     }
                 });
             }
             C::ExportPresets => {
-                self.ask_file(FileDialog::save().title("Export Presets").file_name("encodercraft-presets.json"), |app, paths| {
+                self.ask_file(FileDialog::save().title(tl!("Export Presets")).file_name("encodercraft-presets.json"), |app, paths| {
                     if let Some(path) = first(paths)
                         && let Some(result) = app.dispatch_app_command_value(C::ExportPresets, serde_json::json!({ "path": path }))
                     {
                         match result.get("exportedCount").and_then(serde_json::Value::as_u64) {
-                            Some(count) => app.preset_state.status = Some(format!("Exported {count} preset(s)")),
+                            Some(count) => {
+                                app.preset_state.status = Some(crate::i18n::fill("Exported {count} preset(s)", &[("count", &count.to_string())]))
+                            }
                             None => app.preset_state.status = Some("Preset export returned no exported count.".into()),
                         }
                     }
@@ -440,7 +453,7 @@ impl EncoderCraftApp {
             C::ApplyPreset | C::AddPresetTarget => {
                 let Some(preset) = self.preset_state.selected_preset.clone() else { return };
                 if crate::preset_browser::preset_incompatible_with_jobs(&preset, &ids, &self.queue_mgr) {
-                    self.preset_state.status = Some("Preset is incompatible with the selected source media.".into());
+                    self.preset_state.status = Some(tl!("Preset is incompatible with the selected source media.").into());
                     return;
                 }
                 for id in &ids {
@@ -453,7 +466,7 @@ impl EncoderCraftApp {
                 let Some(preset_name) = self.preset_state.selected_preset.as_ref().map(|preset| preset.name.clone()) else { return };
                 if self.dispatch_app_command_value(C::DeletePreset, serde_json::json!({ "name": preset_name })).is_some() {
                     self.preset_state.selected_preset = None;
-                    self.preset_state.status = Some(format!("Deleted '{preset_name}'"));
+                    self.preset_state.status = Some(crate::i18n::fill("Deleted '{name}'", &[("name", &preset_name)]));
                 }
             }
             C::FocusNextPanel
@@ -503,10 +516,10 @@ impl EncoderCraftApp {
                 }
             }
             C::RevealOutput | C::CopyOutputPath | C::RevealSource | C::CopySourcePath | C::ExportSettings => {
-                self.conversion_status = Some("This action requires a queue-row context menu.".into());
+                self.conversion_status = Some(tl!("This action requires a queue-row context menu.").into());
             }
             C::OpenMediaFolder | C::ToggleMediaFavorite => {
-                self.conversion_status = Some("This action requires a media-item context menu.".into());
+                self.conversion_status = Some(tl!("This action requires a media-item context menu.").into());
             }
         }
     }
@@ -722,7 +735,7 @@ impl EncoderCraftApp {
                 }
             },
             None => {
-                self.conversion_status = Some(format!("No default layout is available for workspace '{name}'."));
+                self.conversion_status = Some(crate::i18n::fill("No default layout is available for workspace '{name}'.", &[("name", name)]));
                 None
             }
         }
@@ -860,7 +873,7 @@ impl EncoderCraftApp {
             Some(Ok(())) if visible => self.focused_panel = panel,
             Some(Ok(())) => self.reconcile_focused_panel(),
             Some(Err(error)) => self.conversion_status = Some(format!("Could not change panel visibility: {error}")),
-            None => self.conversion_status = Some("No workspace is available.".into()),
+            None => self.conversion_status = Some(tl!("No workspace is available.").into()),
         }
     }
 
@@ -1024,16 +1037,16 @@ impl EncoderCraftApp {
 
     fn render_name_dialog(&mut self, ctx: &egui::Context) {
         let Some(command) = self.name_dialog else { return };
-        let title = if command == crate::commands::AppCommand::RenameWorkspace { "Rename Workspace" } else { "Save Workspace As" };
+        let title = if command == crate::commands::AppCommand::RenameWorkspace { tl!("Rename Workspace") } else { tl!("Save Workspace As") };
         let mut confirmed = false;
         let mut cancelled = false;
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-            let edit = ui.add(egui::TextEdit::singleline(&mut self.workspace_name_input).hint_text("Workspace name"));
+            let edit = ui.add(egui::TextEdit::singleline(&mut self.workspace_name_input).hint_text(tl!("Workspace name")));
             edit.request_focus();
             let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
-                confirmed = (ui.add_enabled(!self.workspace_name_input.trim().is_empty(), egui::Button::new("OK")).clicked()) || entered;
-                cancelled = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                confirmed = (ui.add_enabled(!self.workspace_name_input.trim().is_empty(), egui::Button::new(tl!("OK"))).clicked()) || entered;
+                cancelled = ui.button(tl!("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
             });
         });
         if confirmed && !self.workspace_name_input.trim().is_empty() {
@@ -1059,7 +1072,7 @@ impl EncoderCraftApp {
                 })
             });
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save workspaces: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save workspaces: {error}", &[("error", &error)]));
             } else {
                 self.last_saved_workspaces = Some(self.workspaces.clone());
             }
@@ -1076,7 +1089,7 @@ impl EncoderCraftApp {
                 Ok(()) => self.last_saved_shortcuts = Some(self.workspace_shortcuts.clone()),
                 Err(error) => {
                     log::error!("could not save keyboard shortcuts: {error}");
-                    self.conversion_status = Some(format!("Could not save keyboard shortcuts: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not save keyboard shortcuts: {error}", &[("error", &error)]));
                 }
             }
         }
@@ -1088,7 +1101,7 @@ impl EncoderCraftApp {
                     .map_err(|error| error.to_string())
             });
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save preferences: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save preferences: {error}", &[("error", &error)]));
             } else {
                 self.last_saved_prefs = Some(self.prefs_state.prefs.clone());
             }
@@ -1100,7 +1113,7 @@ impl EncoderCraftApp {
                 serde_json::json!({ "favorites": self.media_state.model.favorites }),
             );
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save favorite folders: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save favorite folders: {error}", &[("error", &error.to_string())]));
             } else {
                 self.last_saved_favorites = Some(self.media_state.model.favorites.clone());
             }
@@ -1109,7 +1122,7 @@ impl EncoderCraftApp {
             let result =
                 self.engine_commands.dispatch(&self.queue_mgr, "watch.set_folders", serde_json::json!({ "folders": self.watch_state.configs }));
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save watch folders: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save watch folders: {error}", &[("error", &error.to_string())]));
             } else {
                 self.last_saved_watch = Some(self.watch_state.configs.clone());
             }
@@ -1266,7 +1279,10 @@ impl EncoderCraftApp {
                     let out = first.with_file_name("stitched_sequence.mp4");
                     match QueueManager::build_stitched_job_spec(paths, out, "Match Source - High Bitrate".into()) {
                         Ok(spec) => self.submit_job_for_review(spec),
-                        Err(error) => self.conversion_status = Some(format!("Could not prepare stitched job: {error}")),
+                        Err(error) => {
+                            self.conversion_status =
+                                Some(crate::i18n::fill("Could not prepare stitched job: {error}", &[("error", &error.to_string())]))
+                        }
                     }
                 }
             } else {
@@ -1400,12 +1416,12 @@ impl EncoderCraftApp {
 
         // 7. About Dialog
         if self.show_about_dialog {
-            egui::Window::new("About encoderCraft").collapsible(false).resizable(false).open(&mut self.show_about_dialog).show(&ctx, |ui| {
+            egui::Window::new(tl!("About encoderCraft")).collapsible(false).resizable(false).open(&mut self.show_about_dialog).show(&ctx, |ui| {
                 ui.heading(format!("encoderCraft {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A pure-Rust, universal media transcoding & batch queue system.");
-                ui.label("Designed for seamless ArtCraft upstream integration.");
+                ui.label(tl!("A pure-Rust, universal media transcoding & batch queue system."));
+                ui.label(tl!("Designed for seamless ArtCraft upstream integration."));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Clean-Room Adobe Media Encoder Parity").strong());
+                ui.label(RichText::new(tl!("Clean-Room Adobe Media Encoder Parity")).strong());
             });
         }
 
@@ -1444,7 +1460,7 @@ impl EncoderCraftApp {
                     ui.horizontal(|ui| {
                         icons::icon_label(ui, icons::Icon::Check, 15.0, self.tokens.status_completed);
                         ui.label(
-                            RichText::new("All batch transcode queue jobs completed successfully!").color(self.tokens.status_completed).strong(),
+                            RichText::new(tl!("All batch transcode queue jobs completed successfully!")).color(self.tokens.status_completed).strong(),
                         );
                     });
                 });
@@ -1453,11 +1469,11 @@ impl EncoderCraftApp {
             }
         }
         if is_hovering {
-            ui.label(RichText::new("Drop media onto the workspace to add it to the queue.").small().color(self.tokens.accent_primary));
+            ui.label(RichText::new(tl!("Drop media onto the workspace to add it to the queue.")).small().color(self.tokens.accent_primary));
         }
 
         let Some(workspace) = self.workspaces.current() else {
-            ui.label(RichText::new("No workspace is available.").color(self.tokens.status_failed));
+            ui.label(RichText::new(tl!("No workspace is available.")).color(self.tokens.status_failed));
             return;
         };
         let dock_arc: Arc<DockWorkspace<crate::workspace::PanelId>> = Arc::new(workspace.dock.clone());
@@ -1517,15 +1533,19 @@ impl EncoderCraftApp {
             ShutdownAction::Idle => {}
             ShutdownAction::Countdown { remaining_secs } => {
                 let mut cancel = false;
-                egui::Window::new("Auto Computer Shutdown").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
-                    ctx,
-                    |ui| {
-                        ui.label(format!("The queue has finished. This computer shuts down in {remaining_secs} s."));
-                        if ui.button("Cancel Shutdown").clicked() {
+                egui::Window::new(tl!("Auto Computer Shutdown"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.label(crate::i18n::fill(
+                            "The queue has finished. This computer shuts down in {seconds} s.",
+                            &[("seconds", &remaining_secs.to_string())],
+                        ));
+                        if ui.button(tl!("Cancel Shutdown")).clicked() {
                             cancel = true;
                         }
-                    },
-                );
+                    });
                 if cancel {
                     self.shutdown_watch.cancel();
                 }
@@ -1540,7 +1560,7 @@ impl EncoderCraftApp {
         }
         if let Some(err) = self.shutdown_error.clone() {
             let mut open = true;
-            egui::Window::new("Shutdown failed").open(&mut open).show(ctx, |ui| {
+            egui::Window::new(tl!("Shutdown failed")).open(&mut open).show(ctx, |ui| {
                 ui.label(err);
             });
             if !open {
@@ -1593,7 +1613,7 @@ impl EncoderCraftApp {
                 });
             }
             Err(error) => {
-                self.conversion_status = Some(format!("Could not queue job: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not queue job: {error}", &[("error", &error.to_string())]));
             }
         }
     }
@@ -1615,7 +1635,7 @@ impl EncoderCraftApp {
                 });
             }
             Err(error) => {
-                self.conversion_status = Some(format!("Could not update job: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not update job: {error}", &[("error", &error.to_string())]));
             }
         }
     }
@@ -1624,24 +1644,24 @@ impl EncoderCraftApp {
         let Some(pending) = self.pending_conversion_approvals.front_mut() else { return };
         let mut open = true;
         let mut action = None;
-        egui::Window::new("Approve Lossy Conversion")
+        egui::Window::new(tl!("Approve Lossy Conversion"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("This output requires irreversible video changes:");
+                ui.label(tl!("This output requires irreversible video changes:"));
                 ui.add_space(4.0);
                 for conversion in &pending.conversions {
                     ui.label(RichText::new(conversion.description()).small().color(self.tokens.text_secondary));
                 }
                 ui.add_space(8.0);
-                ui.checkbox(&mut pending.remember_choice, "Don't ask again for these exact format pairs");
+                ui.checkbox(&mut pending.remember_choice, tl!("Don't ask again for these exact format pairs"));
                 ui.horizontal(|ui| {
-                    if ui.button("Refuse").clicked() {
+                    if ui.button(tl!("Refuse")).clicked() {
                         action = Some(false);
                     }
-                    if ui.button("Allow").clicked() {
+                    if ui.button(tl!("Allow")).clicked() {
                         action = Some(true);
                     }
                 });
@@ -1664,7 +1684,7 @@ impl EncoderCraftApp {
                         .map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
-                    self.conversion_status = Some(format!("Could not save conversion choice: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not save conversion choice: {error}", &[("error", &error)]));
                     return;
                 }
             }
@@ -1693,16 +1713,16 @@ impl EncoderCraftApp {
             };
             if self.dispatch_engine_command_value(command_id, params).is_some() {
                 self.conversion_status = Some(if pending.existing_job_id.is_some() {
-                    "Lossy conversion approved; job settings updated.".into()
+                    tl!("Lossy conversion approved; job settings updated.").into()
                 } else {
-                    "Lossy conversion approved and queued.".into()
+                    tl!("Lossy conversion approved and queued.").into()
                 });
             }
         } else {
             self.conversion_status = Some(if pending.remember_choice {
-                "Conversion refused; choice saved for these format pairs.".into()
+                tl!("Conversion refused; choice saved for these format pairs.").into()
             } else {
-                "Conversion refused; job was not queued.".into()
+                tl!("Conversion refused; job was not queued.").into()
             });
         }
         self.pending_conversion_approvals.pop_front();
