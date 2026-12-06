@@ -95,8 +95,8 @@ fn main() -> Result<(), eframe::Error> {
     let app_dir = get_app_data_dir();
     let _ = std::fs::create_dir_all(&app_dir);
     let journal_file = app_dir.join("queue-state.json");
-    let config_dir = encodercraft_engine::default_config_dir().unwrap_or_else(|| app_dir.clone());
-    let prefs_file = config_dir.join("preferences.json");
+    let prefs_file = encodercraft_engine::default_preferences_path();
+    let config_dir = prefs_file.as_deref().and_then(|path| path.parent().map(std::path::Path::to_path_buf)).unwrap_or_else(|| app_dir.clone());
     let logs = encodercraft_ui_egui::help::log_folder(&config_dir);
     if let Some(logger) = logger {
         match logger.attach_dir(&logs) {
@@ -107,9 +107,22 @@ fn main() -> Result<(), eframe::Error> {
     craft_platform::logs::crash::install("encoderCraft", env!("CARGO_PKG_VERSION"), Some(logs));
 
     let queue_mgr = Arc::new(QueueManager::new_persisted(journal_file).unwrap_or_else(|_| QueueManager::new_in_memory()));
-    queue_mgr.set_conversion_preferences_path(prefs_file.clone());
+    if let Some(path) = &prefs_file {
+        queue_mgr.set_conversion_preferences_path(path.clone());
+    } else {
+        queue_mgr.set_conversion_preferences_memory();
+    }
     let preset_registry = Arc::new(Mutex::new(PresetRegistry::new(Some(config_dir.join("presets")))));
-    let prefs = encodercraft_engine::load_preferences(&prefs_file).unwrap_or_default();
+    let prefs = match prefs_file.as_deref() {
+        Some(path) => match encodercraft_engine::load_preferences(path) {
+            Ok(prefs) => prefs,
+            Err(error) => {
+                log::warn!("could not load preferences: {error}");
+                encodercraft_engine::AppPreferences::default()
+            }
+        },
+        None => encodercraft_engine::AppPreferences::default(),
+    };
 
     let handler = Arc::new(EngineIpcHandler::new(queue_mgr.clone(), preset_registry.clone()));
 
@@ -137,7 +150,7 @@ fn main() -> Result<(), eframe::Error> {
             Box::new(|cc| {
                 encodercraft_ui_egui::install_ui_runtime(&cc.egui_ctx);
                 let mut app = EncoderCraftApp::new(queue_mgr, preset_registry);
-                app = app.with_config_dir(config_dir).with_title_bar(title_bar);
+                app = app.with_config_dir_and_preferences(config_dir, prefs_file.is_some()).with_title_bar(title_bar);
                 app.prefs_state.prefs = prefs;
                 app.set_startup_update_check(true);
                 if let Some(lease) = instance_lease {

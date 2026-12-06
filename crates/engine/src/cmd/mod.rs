@@ -1606,7 +1606,7 @@ mod tests {
     fn shared_application_commands_persist_preferences_favorites_watch_folders_and_presets() {
         let dir = tempfile::tempdir().unwrap();
         let queue = Arc::new(QueueManager::new_in_memory());
-        queue.set_conversion_preferences_path(dir.path().join("preferences.json"));
+        queue.set_conversion_preferences_path(dir.path().join("config.toml"));
         let presets = Arc::new(Mutex::new(encodercraft_presets::PresetRegistry::new(Some(dir.path().join("presets")))));
         let registry = CommandRegistry::with_preset_registry(Arc::clone(&presets));
 
@@ -1642,7 +1642,7 @@ mod tests {
     fn workspace_commands_apply_and_persist_transitions() {
         let dir = tempfile::tempdir().unwrap();
         let queue = Arc::new(QueueManager::new_in_memory());
-        queue.set_conversion_preferences_path(dir.path().join("preferences.json"));
+        queue.set_conversion_preferences_path(dir.path().join("config.toml"));
         let registry = CommandRegistry::new();
         let workspaces = serde_json::json!({
             "active": "Default",

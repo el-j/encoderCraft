@@ -309,7 +309,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app_answering(Answer::Paths(vec![dir.path().to_path_buf()]));
         let config = tempfile::tempdir().unwrap();
-        app.queue_mgr.set_conversion_preferences_path(config.path().join("preferences.json"));
+        app.queue_mgr.set_conversion_preferences_path(config.path().join("config.toml"));
         let before = app.watch_state.configs.len();
         app.run_command(crate::commands::AppCommand::AddWatchFolder);
         assert_eq!(app.watch_state.configs.len(), before, "the command returns before the folder is chosen");

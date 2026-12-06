@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use craft_settings::{LegacyFile, Location, OpenOptions, Portable, Probe, Settings, SettingsStore, Source};
 use encodercraft_core::{CraftJobSpec, EncoderError, JobStatus};
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +84,7 @@ pub struct LogEntry {
 
 /// User application preferences and defaults (AME Parity).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppPreferences {
     /// Schema of the stored file; files written before versioning load as 0 and are migrated.
     #[serde(default)]
@@ -189,23 +191,21 @@ fn default_audio_channels() -> u8 {
 /// Current preferences file schema.
 pub const PREFERENCES_SCHEMA_VERSION: u32 = 2;
 
+impl Settings for AppPreferences {
+    const APP_ID: &'static str = "encodercraft";
+    const FOLDER_NAME: &'static str = "encoderCraft";
+    const SCHEMA_VERSION: u32 = PREFERENCES_SCHEMA_VERSION;
+}
+
 /// The shared per-user configuration directory used by the desktop app and headless clients.
 pub fn default_config_dir() -> Option<std::path::PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(std::path::PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Library/Application Support"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")))
-    }?;
-    Some(base.join("encoderCraft"))
+    let portable = Portable { markers: AppPreferences::PORTABLE_MARKERS, dir: AppPreferences::PORTABLE_DIR };
+    craft_settings::paths::resolve_named(AppPreferences::APP_ID, AppPreferences::FOLDER_NAME, &portable, &Location::Auto, &Probe::default()).dir
 }
 
 /// Shared preferences file used for saved conversion decisions.
 pub fn default_preferences_path() -> Option<std::path::PathBuf> {
-    default_config_dir().map(|dir| dir.join("preferences.json"))
+    default_config_dir().map(|dir| dir.join(craft_settings::store::CONFIG_FILE))
 }
 
 impl AppPreferences {
@@ -318,42 +318,78 @@ pub fn load_journal(journal_path: &Path) -> Result<QueueJournal, EncoderError> {
     Ok(journal)
 }
 
-/// Loads application preferences from disk, returning defaults if not found.
-pub fn load_preferences(prefs_path: &Path) -> Result<AppPreferences, EncoderError> {
-    if !prefs_path.exists() {
-        return Ok(AppPreferences::default());
-    }
-
-    let file = File::open(prefs_path).map_err(|e| EncoderError::Io(format!("failed to open preferences: {e}")))?;
-    let mut prefs: AppPreferences =
-        serde_json::from_reader(file).map_err(|e| EncoderError::Internal(format!("failed to deserialize preferences: {e}")))?;
-    prefs.migrate();
-    Ok(prefs)
+fn parse_legacy_preferences(bytes: &[u8]) -> Result<(AppPreferences, Vec<craft_settings::SectionError>), String> {
+    let mut preferences: AppPreferences = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    preferences.migrate();
+    Ok((preferences, Vec::new()))
 }
 
-/// Atomically saves application preferences with the same durability as [`save_journal_atomic`].
+/// The canonical `config.toml` path for a preferences path from current or older callers.
+pub fn preferences_config_path(prefs_path: &Path) -> PathBuf {
+    if prefs_path.file_name().is_some_and(|name| name == craft_settings::store::CONFIG_FILE) {
+        prefs_path.to_path_buf()
+    } else {
+        prefs_path.with_file_name(craft_settings::store::CONFIG_FILE)
+    }
+}
+
+fn preferences_options(prefs_path: &Path) -> Result<OpenOptions<AppPreferences>, EncoderError> {
+    let config_path = preferences_config_path(prefs_path);
+    let dir = config_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| EncoderError::Io("preferences path has no configuration directory".into()))?
+        .to_path_buf();
+    let legacy_path = if prefs_path == config_path { dir.join("preferences.json") } else { prefs_path.to_path_buf() };
+    Ok(OpenOptions::new(Location::Dir(dir)).legacy(vec![LegacyFile { path: legacy_path, parse: parse_legacy_preferences }]))
+}
+
+fn preference_messages(report: &craft_settings::LoadReport) -> Vec<String> {
+    let mut messages = Vec::new();
+    if let Some(moved) = &report.broken_moved_to {
+        messages.push(format!("A damaged preferences file was moved to {}.", moved.display()));
+    }
+    if let Some(reason) = &report.read_only {
+        messages.push(format!("Preferences are read-only: {reason}."));
+    }
+    if let Source::Legacy(path) = &report.source {
+        messages.push(format!("Preferences were imported from {}.", path.display()));
+    }
+    if !report.section_errors.is_empty() {
+        messages.push(format!("{} invalid preference values were reset to their defaults.", report.section_errors.len()));
+    }
+    messages.extend(report.warning.iter().cloned());
+    messages
+}
+
+fn log_preferences_report(report: &craft_settings::LoadReport) {
+    for message in preference_messages(report) {
+        log::warn!("{message}");
+    }
+}
+
+/// Loads application preferences through `craft-settings`. Missing or damaged files recover to
+/// defaults; a legacy `preferences.json` is imported once and left in place for rollback.
+pub fn load_preferences(prefs_path: &Path) -> Result<AppPreferences, EncoderError> {
+    let (mut store, report) = SettingsStore::open_with(preferences_options(prefs_path)?);
+    log_preferences_report(&report);
+    let mut preferences = store.get().clone();
+    preferences.migrate();
+    store.set(preferences.clone());
+    if let Err(error) = store.flush() {
+        log::warn!("could not persist recovered preferences: {error}");
+    }
+    Ok(store.get().clone())
+}
+
+/// Atomically saves application preferences through `craft-settings`.
 pub fn save_preferences_atomic(prefs_path: &Path, prefs: &AppPreferences) -> Result<(), EncoderError> {
-    if let Some(parent) = prefs_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| EncoderError::Io(format!("failed to create preferences directory: {e}")))?;
-    }
-
-    let tmp_path = unique_temp_path(prefs_path);
-    let json_bytes = serde_json::to_vec_pretty(prefs).map_err(|e| EncoderError::Internal(format!("failed to serialize preferences: {e}")))?;
-
-    let write_res = (|| -> Result<(), EncoderError> {
-        let mut tmp_file = File::create(&tmp_path).map_err(|e| EncoderError::Io(format!("failed to create temp preferences: {e}")))?;
-        tmp_file.write_all(&json_bytes).map_err(|e| EncoderError::Io(format!("failed to write temp preferences: {e}")))?;
-        tmp_file.sync_all().map_err(|e| EncoderError::Io(format!("failed to sync temp preferences: {e}")))?;
-        std::fs::rename(&tmp_path, prefs_path).map_err(|e| EncoderError::Io(format!("failed to atomically commit preferences: {e}")))?;
-        sync_parent_directory(prefs_path)?;
-        Ok(())
-    })();
-
-    if write_res.is_err() {
-        let _ = std::fs::remove_file(&tmp_path);
-    }
-
-    write_res
+    let (mut store, report) = SettingsStore::open_with(preferences_options(prefs_path)?);
+    log_preferences_report(&report);
+    let mut next = prefs.clone();
+    next.migrate();
+    store.set(next);
+    store.flush().map_err(|error| EncoderError::Io(format!("failed to save preferences: {error}")))
 }
 
 #[cfg(test)]
@@ -375,14 +411,81 @@ mod prefs_tests {
     }
 
     #[test]
-    fn preferences_round_trip_and_corruption_is_an_error() {
+    fn preferences_round_trip_uses_toml_and_recovers_corruption() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("p.json");
+        let path = dir.path().join("config.toml");
         let p = AppPreferences { max_parallel_jobs: 4, queue_visible_columns: vec!["source".into(), "status".into()], ..AppPreferences::default() };
         save_preferences_atomic(&path, &p).unwrap();
         assert_eq!(load_preferences(&path).unwrap(), p);
-        std::fs::write(&path, "{broken").unwrap();
-        assert!(load_preferences(&path).is_err());
+        std::fs::write(&path, "[broken").unwrap();
+        assert_eq!(load_preferences(&path).unwrap(), AppPreferences::default());
+        assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("config.broken-")));
+        assert!(path.exists(), "the damaged config is replaced by recoverable defaults");
+    }
+
+    #[test]
+    fn current_toml_values_are_still_migrated_and_clamped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            r#"schema_version = 2
+max_parallel_jobs = 99
+theme = "Neon"
+language = ""
+vram_budget_percent = 0
+"#,
+        )
+        .unwrap();
+
+        let preferences = load_preferences(&path).unwrap();
+        assert_eq!(preferences.max_parallel_jobs, 16);
+        assert_eq!(preferences.vram_budget_percent, 10);
+        assert_eq!(preferences.theme, "System");
+        assert_eq!(preferences.language, "auto");
+        assert_eq!(load_preferences(&path).unwrap(), preferences);
+    }
+
+    #[test]
+    fn preferences_import_legacy_json_and_preserve_conversion_decisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_path = dir.path().join("preferences.json");
+        let prefs = AppPreferences {
+            theme: "Light".into(),
+            lossy_conversion_decisions: vec![crate::conversion::ConversionDecision {
+                key: crate::conversion::LossyConversionKey {
+                    source_pixel_format: "yuv422p10le".into(),
+                    source_bit_depth: 10,
+                    source_color_space: encodercraft_color::ColorSpaceTag::REC709,
+                    source_has_alpha: false,
+                    target_pixel_format: encodercraft_color::PixelFormat::Yuv420p,
+                    target_color: encodercraft_core::ColorTag::Bt709,
+                },
+                allowed: true,
+            }],
+            ..AppPreferences::default()
+        };
+        std::fs::write(&legacy_path, serde_json::to_vec_pretty(&prefs).unwrap()).unwrap();
+
+        let config_path = dir.path().join("config.toml");
+        assert_eq!(load_preferences(&config_path).unwrap(), prefs);
+        assert!(legacy_path.exists(), "an older build can still read the legacy file");
+        assert!(config_path.exists(), "the imported preferences are persisted as TOML");
+    }
+
+    #[test]
+    fn a_damaged_legacy_file_does_not_block_recovery_or_later_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_path = dir.path().join("preferences.json");
+        let config_path = dir.path().join("config.toml");
+        std::fs::write(&legacy_path, "{broken").unwrap();
+
+        assert_eq!(load_preferences(&config_path).unwrap(), AppPreferences::default());
+        assert_eq!(std::fs::read(&legacy_path).unwrap(), b"{broken");
+        assert!(config_path.exists());
+
+        save_preferences_atomic(&config_path, &AppPreferences { theme: "Light".into(), ..AppPreferences::default() }).unwrap();
+        assert_eq!(load_preferences(&config_path).unwrap().theme, "Light");
     }
 
     #[test]
