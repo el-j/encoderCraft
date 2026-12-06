@@ -2717,6 +2717,7 @@ version = "0.1.0-beta.2"
 dependencies = [
  "encodercraft-core",
  "iceoryx2",
+ "log",
 ]
 
 [[package]]
