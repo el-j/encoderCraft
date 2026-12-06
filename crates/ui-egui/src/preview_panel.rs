@@ -684,7 +684,7 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
     }
     state.refresh_scope(&ctx);
 
-    ui.vertical(|ui| {
+    crate::theme::vertical(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading(RichText::new("Preview Monitor").size(15.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

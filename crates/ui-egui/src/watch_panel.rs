@@ -58,7 +58,7 @@ pub fn render_watch_panel(
     commands: &CommandRegistry,
     tokens: &Tokens,
 ) {
-    ui.vertical(|ui| {
+    crate::theme::vertical(ui, |ui| {
         // --- 1. Watch Folder Toolbar ---
         ui.horizontal(|ui| {
             if icons::button_with_label(ui, icons::Icon::Plus, "Add Watch Folder...", false, tokens, "Select an incoming directory to monitor")
