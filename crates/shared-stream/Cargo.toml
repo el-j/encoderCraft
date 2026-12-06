@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 encodercraft-core = { workspace = true }
 iceoryx2 = { workspace = true }
+log = { workspace = true }
