@@ -201,10 +201,16 @@ fn submit_cli_job(queue: &QueueManager, spec: CraftJobSpec) -> Result<String, En
 
 fn new_cli_queue(limits: encodercraft_pipeline::PipelineLimits) -> QueueManager {
     let queue = QueueManager::new_in_memory_with_limits(limits);
+    configure_default_preferences(&queue);
+    queue
+}
+
+fn configure_default_preferences(queue: &QueueManager) {
     if let Some(path) = encodercraft_engine::default_preferences_path() {
         queue.set_conversion_preferences_path(path);
+    } else {
+        queue.set_conversion_preferences_memory();
     }
-    queue
 }
 
 fn parse_memory_mib(option: &str, value: &str) -> Result<usize, EncoderError> {
@@ -1027,9 +1033,7 @@ fn cmd_watch(args: &[String]) -> Result<(), EncoderError> {
     }
 
     let queue = Arc::new(QueueManager::new_in_memory());
-    if let Some(path) = encodercraft_engine::default_preferences_path() {
-        queue.set_conversion_preferences_path(path);
-    }
+    configure_default_preferences(&queue);
     let mut service = WatchFolderService::new(default_preset_registry());
     service.add_config(WatchFolderConfig::new("cli-watch", watch_dir.clone(), out_dir, preset));
 
@@ -1060,9 +1064,7 @@ fn cmd_daemon(args: &[String]) -> Result<(), EncoderError> {
     }
 
     let queue_mgr = Arc::new(QueueManager::new_in_memory());
-    if let Some(path) = encodercraft_engine::default_preferences_path() {
-        queue_mgr.set_conversion_preferences_path(path);
-    }
+    configure_default_preferences(&queue_mgr);
     let preset_registry = Arc::new(Mutex::new(default_preset_registry()));
 
     let handler = Arc::new(EngineIpcHandler::new(queue_mgr.clone(), preset_registry));
@@ -1151,9 +1153,7 @@ fn cmd_mcp(args: &[String]) -> Result<(), EncoderError> {
             .map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")));
     }
     let queue_mgr = Arc::new(QueueManager::new_in_memory());
-    if let Some(path) = encodercraft_engine::default_preferences_path() {
-        queue_mgr.set_conversion_preferences_path(path);
-    }
+    configure_default_preferences(&queue_mgr);
     let preset_registry = Arc::new(Mutex::new(default_preset_registry()));
     let server = McpServer::with_roots(queue_mgr, preset_registry, roots);
     server.run_stdio(stdin.lock(), stdout.lock()).map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")))

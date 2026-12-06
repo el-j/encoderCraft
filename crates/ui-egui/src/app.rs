@@ -226,10 +226,22 @@ impl EncoderCraftApp {
 
     /// Loads preferences, watch folders and workspaces from `dir` and keeps saving changes back.
     pub fn with_config_dir(mut self, dir: std::path::PathBuf) -> Self {
-        self.queue_mgr.set_conversion_preferences_path(crate::settings::preferences_path(&dir));
+        self.set_config_dir(dir, true);
+        self
+    }
+
+    /// Loads non-preference state from `dir`, optionally isolating preferences in memory.
+    pub fn with_config_dir_and_preferences(mut self, dir: std::path::PathBuf, persist_preferences: bool) -> Self {
+        self.set_config_dir(dir, persist_preferences);
+        self
+    }
+
+    fn set_config_dir(&mut self, dir: std::path::PathBuf, persist_preferences: bool) {
+        if persist_preferences {
+            self.queue_mgr.set_conversion_preferences_path(crate::settings::preferences_path(&dir));
+        }
         self.reload_settings();
         self.config_dir = Some(dir);
-        self
     }
 
     /// Reads the settings the window keeps a copy of (workspaces, shortcuts, preferences, watch folders and favorite

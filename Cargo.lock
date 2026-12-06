@@ -2546,6 +2546,7 @@ dependencies = [
 name = "encodercraft-engine"
 version = "0.1.0-beta.2"
 dependencies = [
+ "craft-settings",
  "encodercraft-audio-dsp",
  "encodercraft-color",
  "encodercraft-core",
@@ -2561,6 +2562,7 @@ dependencies = [
  "encodercraft-source",
  "encodercraft-video-codecs",
  "encodercraft-watch",
+ "log",
  "proptest",
  "serde",
  "serde_json",

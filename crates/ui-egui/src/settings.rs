@@ -276,7 +276,7 @@ pub fn default_config_dir() -> Option<PathBuf> {
 }
 
 pub fn preferences_path(dir: &Path) -> PathBuf {
-    dir.join("preferences.json")
+    dir.join("config.toml")
 }
 
 pub fn workspaces_path(dir: &Path) -> PathBuf {
