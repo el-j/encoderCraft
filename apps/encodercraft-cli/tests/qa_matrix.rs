@@ -157,6 +157,7 @@ fn convert(bin: &str, src: &Path, preset: &str, out: &Path, config_root: &Path) 
         .arg(src)
         .args(["-p", preset, "-o"])
         .arg(out)
+        .env("ENCODERCRAFT_CONFIG_DIR", config_root.join("config"))
         .env("XDG_CONFIG_HOME", config_root.join("xdg"))
         .env("HOME", config_root.join("home"))
         .env("APPDATA", config_root.join("appdata"))
@@ -166,13 +167,7 @@ fn convert(bin: &str, src: &Path, preset: &str, out: &Path, config_root: &Path) 
 }
 
 fn seed_conversion_approvals(sources: &[PathBuf], presets: &[(&str, &str, &str, Option<(u32, u32)>)], config_root: &Path, output_dir: &Path) {
-    let preferences_path = if cfg!(windows) {
-        config_root.join("appdata/encoderCraft/config.toml")
-    } else if cfg!(target_os = "macos") {
-        config_root.join("home/Library/Application Support/encoderCraft/config.toml")
-    } else {
-        config_root.join("xdg/encoderCraft/config.toml")
-    };
+    let preferences_path = config_root.join("config/config.toml");
     let queue = QueueManager::new_in_memory();
     queue.set_conversion_preferences_path(preferences_path);
     let registry = PresetRegistry::default();
