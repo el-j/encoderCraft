@@ -62,4 +62,4 @@ jobs:
       - name: Run real-media CLI and queue QA
         env:
           ENCODERCRAFT_REQUIRE_FULL_QA: "1"
-        run: cargo test -p encodercraft-cli --test qa_matrix -- --nocapture
+        run: cargo test -p encodercraft-cli --test it -- qa_matrix:: --nocapture

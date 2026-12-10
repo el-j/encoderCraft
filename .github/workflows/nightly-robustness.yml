@@ -21,9 +21,9 @@ jobs:
           PROPTEST_CASES: "5000"
           CARGO_PROFILE_RELEASE_LTO: "off"
         run: |
-          cargo test -p encodercraft-source --test malformed_media --test fuzz_decoders --release
-          cargo test -p encodercraft-pipeline --test fuzz_pipeline --release
-          cargo test -p encodercraft-engine --test fuzz_engine --release
+          cargo test -p encodercraft-source --test it --release -- malformed_media:: fuzz_decoders::
+          cargo test -p encodercraft-pipeline --test it --release -- fuzz_pipeline::
+          cargo test -p encodercraft-engine --test it --release -- fuzz_engine::
 
   libfuzzer:
     runs-on: ubuntu-24.04

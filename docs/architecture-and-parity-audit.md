@@ -110,7 +110,7 @@ In professional broadcast workflows, camera sensor delays or audio interface lat
 
 ## 5. Industry-Grade End-to-End (E2E) Test Suite
 
-The E2E suite (`crates/engine/tests/industry_e2e.rs`) verifies the complete production workflow under zero-panic constraints:
+The E2E suite (`crates/engine/tests/it/industry_e2e.rs`) verifies the complete production workflow under zero-panic constraints:
 
 1. **Video Transforms Matrix:** Tests 90°/180°/270° rotations, horizontal/vertical mirroring, top/bottom field deinterlacing, and multi-filter aspect-ratio preserving scaling.
 2. **Audio Delay & Multichannel Matrix:** Tests sample-exact positive delay prepending, negative sample truncation, and 2-to-6 channel surround matrix routing.

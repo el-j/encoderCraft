@@ -73,12 +73,8 @@ fn side_by_side_workers(cores: usize, test_threads: usize, jobs: usize) -> usize
 /// iceoryx2's dead-node cleanup then panics in one of them. So these run one at a time, next to the
 /// other binaries. A listed file that no longer builds a test binary is an error, so the list cannot
 /// silently go stale.
-const ONE_AT_A_TIME: &[&str] = &[
-    "crates/shared-stream/src/lib.rs",
-    "crates/source/src/lib.rs",
-    "crates/pipeline/tests/conformance.rs",
-    "apps/encodercraft-cli/tests/test_cli.rs",
-];
+const ONE_AT_A_TIME: &[&str] =
+    &["crates/shared-stream/src/lib.rs", "crates/source/src/lib.rs", "crates/pipeline/tests/it/main.rs", "apps/encodercraft-cli/tests/it/main.rs"];
 
 pub fn run() -> Result<(), String> {
     let binaries = build_test_binaries()?;
