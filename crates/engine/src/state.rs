@@ -318,7 +318,14 @@ pub fn load_journal(journal_path: &Path) -> Result<QueueJournal, EncoderError> {
     Ok(journal)
 }
 
-fn parse_legacy_preferences(bytes: &[u8]) -> Result<(AppPreferences, Vec<craft_settings::SectionError>), String> {
+fn parse_legacy_preferences(
+    inputs: &[craft_settings::migrate::LegacyInput<'_>],
+) -> Result<(AppPreferences, Vec<craft_settings::SectionError>), String> {
+    let bytes = match inputs.first() {
+        Some(Ok(Some(bytes))) => *bytes,
+        Some(Err(error)) => return Err(error.to_string()),
+        None | Some(Ok(None)) => return Err("legacy preferences file not found".into()),
+    };
     let mut preferences: AppPreferences = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     preferences.migrate();
     Ok((preferences, Vec::new()))
@@ -341,7 +348,7 @@ fn preferences_options(prefs_path: &Path) -> Result<OpenOptions<AppPreferences>,
         .ok_or_else(|| EncoderError::Io("preferences path has no configuration directory".into()))?
         .to_path_buf();
     let legacy_path = if prefs_path == config_path { dir.join("preferences.json") } else { prefs_path.to_path_buf() };
-    Ok(OpenOptions::new(Location::Dir(dir)).legacy(vec![LegacyFile { path: legacy_path, parse: parse_legacy_preferences }]))
+    Ok(OpenOptions::new(Location::Dir(dir)).legacy(vec![LegacyFile { paths: vec![legacy_path], parse: parse_legacy_preferences }]))
 }
 
 fn preference_messages(report: &craft_settings::LoadReport) -> Vec<String> {
