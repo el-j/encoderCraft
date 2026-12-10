@@ -4,6 +4,31 @@ All notable changes to `encoderCraft` are documented here. The project adheres t
 
 ---
 
+## [0.1.0-beta.3] - 2026-12-10
+
+Beta 3 aligns `encoderCraft` with the Craft suite platform upgrades (`storytold/craft-libs`, `craft-i18n`, `craft-menu`, `craft-settings`, `craft-dialogs`, `craft-update`, `craft-scopes`), adds full automation and multi-instance desktop integration, hardens shared-memory safety, and speeds up CI and test execution.
+
+### Craft Suite Consolidation & Desktop Shell Integration
+
+- **Aligned Craft Framework Pins (#365, #366, #373, #421, #422):** Updated workspace dependencies to `storytold/craft-libs` (`3509e578`), `filmcraft` (`ac8fd46f`), `egui` (`c4550042`), and `winit` (`3fd7ae64`), adopting `craft-scopes`, `craft-sniff` (#402), `craft-time` (#392), `craft-mcp-server`, `craft-jsonrpc`, `craft-docpath`, `craft-media-testkit` (#401), and `craft-control-protocol`.
+- **Unified Menu Bar, Help Menu & Startup Runtime Hooks (#380, #383, #395, #403, #425):** Replaced the platform-split egui menu bar on Windows and Linux with `craft-menu::MenuBarUi` led by the app icon, added the standardized Craft Help menu (including log folder access and system report), configured integrated window chrome in `install_ui_runtime`, and wired `craft_ui::shell::embed::before_ui` and `embed::logic` hooks.
+- **Settings, Non-Blocking Dialogs, Theme & Updates (#382, #386, #388, #394, #404, #408, #415):** Migrated application preferences storage to `craft-settings` (`config.toml` with one-time `preferences.json` import), moved OS file dialogs onto `craft-dialogs` so UI frames never block, followed system light/dark mode dynamically across `craft-ui` parts, fixed Preferences sizing/layout, and integrated startup update checks and dialogs via `craft-update`.
+
+### Internationalization (i18n), RTL & Fonts
+
+- **System Language & Multi-Panel Translation (#381, #385, #406, #409, #412, #413):** Added `craft-i18n` build-time catalog integration (`CRAFT_I18N_DIR` / `CRAFT_I18N_REQUIRED`), live Language preference, command-ID translation lookup (`tid`), and `tl!`-wrapped labels across menus, dialogs, queue, inspector, watch folders, browsers, and status bar.
+- **RTL Layout Mirroring & Multi-Script Font Fallbacks (#411):** Enabled automatic RTL layout mirroring (`RootEnv`), legacy locale aliases (`iw`, `ji`, `in`), Hebrew locale support, and Japanese/Hebrew fallback font selection; pinned the updated `craft-fonts` ref on CI and FreeBSD workflows (#420).
+
+### Automation, CLI/Desktop Handoff & Reliability
+
+- **Single-Instance File Handoff & CLI Arguments (#398, #405):** `encodercraft` accepts media files/folders on launch and hands them cleanly to an already-running primary instance.
+- **Control Channel Automation Bridge (#399, #410, #419):** Added `encodercraft --control <PORT>` with 64-hex `ENCODERCRAFT_CONTROL_TOKEN` authentication and `encodercraft-cli mcp --bridge` support (`ping`, `status`, `command`, `inspect`, `screenshot`), plus sequential TCP control test handling.
+- **MCP Workspace Containment (#369):** Enforced mandatory `--automation-read-root` and `--automation-write-root` flags on `encodercraft-cli mcp`, refusing file access outside authorized roots.
+- **Shared-Memory Hardening & Security Docs (#414, #416, #417):** Contained `iceoryx2` cleanup panic boundaries in `encodercraft-shared-stream` and added a private vulnerability reporting policy (`SECURITY.md`).
+- **One Integration Binary per Crate (#375, #377, #391, #423):** Consolidated all 35 integration test files into `tests/it/main.rs` across 17 crates and enabled parallel side-by-side execution in `cargo xtask test`, cutting CI test link/run time significantly.
+
+---
+
 ## [0.1.0-alpha.2] - 2026-11-08
 
 Alpha 2 is a comprehensive stabilization and universal format expansion release delivering full parity with Adobe Media Encoder workflows, resolving all alpha.1 defects, harvesting pure-Rust codecs across the ArtCraft ecosystem, and expanding into 3D, scientific imaging, color LUTs, subtitles, broadcast MPEG-TS, and Apple Spatial Video.

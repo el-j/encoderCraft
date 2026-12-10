@@ -20,7 +20,7 @@ Originally developed under username **`el-j`** (`github.com/el-j/encoderCraft`),
 
 `encoderCraft` has transitioned from initial workspace foundations into a battle-tested, production-ready universal media transcoding suite. Below is an executive overview of what has landed and what is actively in development.
 
-### ✅ What is Already Done (Milestones M0 – M52, v0.1.0-beta.2 Release)
+### ✅ What is Already Done (Milestones M0 – M52, v0.1.0-beta.3 Release)
 
 - **Universal Creative Suite Interoperability (Milestone 30 & 39):**
   - Clean-room ingestion, parsing, and conversion for standard Adobe project files: Premiere Pro (`.prproj` gzipped XML), After Effects (`.aep` RIFX chunks), InDesign (`.indd` / `.idml`), Illustrator (`.ai` dual-stream PDF/PGF), Photoshop (`.psd` / `.psb` layer trees), and Audition (`.sesx` multitrack XML).
@@ -100,7 +100,7 @@ Originally developed under username **`el-j`** (`github.com/el-j/encoderCraft`),
 
 ```mermaid
 flowchart LR
-    subgraph Completed ["✅ Completed (M0 - M52 · v0.1.0-beta.2)"]
+    subgraph Completed ["✅ Completed (M0 - M52 · v0.1.0-beta.3)"]
         M30_41["M30-M41: Formats, Codecs & Transforms"]
         M42_49["M42-M49: Providers, Media Integrity & Preview"]
         M50_52["M50-M52: craft-libs Consolidation & Universal Parity"]
