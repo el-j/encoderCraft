@@ -1540,10 +1540,12 @@ impl EncoderCraftApp {
             self.reconcile_focused_panel();
         }
         for dropped in output.window_files {
-            if let Some(path) = dropped.path
-                && !path.as_os_str().is_empty()
-            {
-                self.add_file_job(path);
+            for file in dropped.files {
+                if let Some(path) = file.path
+                    && !path.as_os_str().is_empty()
+                {
+                    self.add_file_job(path);
+                }
             }
         }
     }
@@ -1989,12 +1991,17 @@ mod tests {
 
     #[test]
     fn the_window_menu_bar_leads_with_the_app_icon() {
-        fn walk(shape: &egui::Shape, pictures: &mut Vec<egui::Rect>, labels: &mut Vec<egui::Rect>) {
+        fn walk(shape: &egui::Shape, transform: egui::emath::TSTransform, pictures: &mut Vec<egui::Rect>, labels: &mut Vec<egui::Rect>) {
             match shape {
-                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, pictures, labels)),
-                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => pictures.push(mesh.calc_bounds()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, transform, pictures, labels)),
+                egui::Shape::PaintChunk(shapes) => {
+                    shapes.iter().for_each(|clipped| {
+                        walk(&clipped.shape, transform * clipped.transform_after_tessellation, pictures, labels);
+                    });
+                }
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => pictures.push(transform * mesh.calc_bounds()),
                 // The label's line box, which the menu centres in the bar.
-                egui::Shape::Text(text) => labels.push(text.galley.rect.translate(text.pos.to_vec2())),
+                egui::Shape::Text(text) => labels.push(transform * text.galley.rect.translate(text.pos.to_vec2())),
                 _ => {}
             }
         }
@@ -2012,7 +2019,7 @@ mod tests {
             out.textures_delta.clear();
             (pictures, labels) = (Vec::new(), Vec::new());
             for clipped in &out.shapes {
-                walk(&clipped.shape, &mut pictures, &mut labels);
+                walk(&clipped.shape, clipped.transform_after_tessellation, &mut pictures, &mut labels);
             }
         }
         let [icon] = pictures[..] else { panic!("the bar paints one picture, the app icon: {pictures:?}") };
