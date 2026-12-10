@@ -180,7 +180,7 @@ pub fn render_prefs_dialog(
 
             ui.horizontal(|ui| {
                 // Left sidebar: categories
-                ui.vertical(|ui| {
+                crate::theme::vertical(ui, |ui| {
                     ui.set_width(170.0);
                     ui.set_min_height(available_h);
                     egui::Frame::new().fill(tokens.bg_surface).corner_radius(4).inner_margin(6.0).show(ui, |ui| {

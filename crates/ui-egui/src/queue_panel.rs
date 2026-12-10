@@ -875,7 +875,7 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
         &state.column_settings,
     );
 
-    ui.vertical(|ui| {
+    crate::theme::vertical(ui, |ui| {
         if let Some(message) = &state.status_message {
             ui.label(RichText::new(message).small().color(tokens.status_failed));
         }

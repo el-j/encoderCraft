@@ -112,7 +112,7 @@ pub fn render_preset_browser(
     tokens: &Tokens,
 ) -> Option<crate::commands::AppCommand> {
     let mut chosen_command = None;
-    ui.vertical(|ui| {
+    crate::theme::vertical(ui, |ui| {
         // --- 1. Top Search & Action Bar (Full Width Search with Apply and New buttons) ---
         ui.horizontal(|ui| {
             icons::icon_label(ui, icons::Icon::Search, 14.0, tokens.text_dim);

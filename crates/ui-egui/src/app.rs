@@ -219,7 +219,10 @@ impl EncoderCraftApp {
     /// Feeds craft-ui's frame input (the root values and the host for the interface language) before an egui frame
     /// begins, and queues the commands the in-window menus fired in the frame before.
     pub fn prepare_frame(&mut self, ctx: &egui::Context) {
-        let host = self.ui_host(crate::i18n::resolve(&self.prefs_state.prefs.language));
+        let lang = crate::i18n::resolve(&self.prefs_state.prefs.language);
+        crate::i18n::set_current(lang);
+        ctx.global_style_mut(|s| s.right_to_left = crate::i18n::is_rtl_lang(lang));
+        let host = self.ui_host(lang);
         let fired = crate::prepare_ui_frame_with_host(ctx, self.root_env(), Some(host));
         self.queue_menu_commands(fired);
     }
@@ -936,6 +939,7 @@ impl EncoderCraftApp {
     pub fn root_env(&self) -> craft_ui::runtime::env::RootEnv {
         let mut root = craft_ui::runtime::env::RootEnv::new().mode(self.brightness.mode());
         root.contrast = self.brightness.contrast();
+        root.direction = craft_i18n::direction(crate::i18n::code(crate::i18n::resolve(&self.prefs_state.prefs.language)));
         root
     }
 
@@ -1146,7 +1150,9 @@ impl EncoderCraftApp {
         let prev_in = self.preview_state.transport.in_point;
         let prev_out = self.preview_state.transport.out_point;
 
-        render_preview_panel(ui, &mut self.preview_state, job, output_ready, &self.tokens);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            render_preview_panel(ui, &mut self.preview_state, job, output_ready, &self.tokens);
+        });
 
         // Persist In/Out trim changes back to the selected job in QueueManager
         if let Some(spec) = job
@@ -1193,6 +1199,11 @@ impl EncoderCraftApp {
         apply_theme(ui.ctx(), &self.tokens);
         // The file dialogs that answered since the last frame, before anything asks for another.
         self.run_file_dialog_answers(ui.ctx());
+        let layout = crate::theme::interface_layout(crate::i18n::is_rtl_lang(lang));
+        ui.scope_builder(egui::UiBuilder::new().layout(layout), |ui| self.render_interface(ui));
+    }
+
+    fn render_interface(&mut self, ui: &mut Ui) {
         self.run_pending_menu_commands();
 
         let ctx = ui.ctx().clone();

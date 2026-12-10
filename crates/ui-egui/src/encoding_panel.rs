@@ -179,7 +179,7 @@ pub fn render_encoding_panel(ui: &mut Ui, state: &mut EncodingPanelState, queue:
                     let height = 54.0;
                     ui.image((tex.id(), egui::vec2(height * size.x / size.y.max(1.0), height)));
                 }
-                ui.vertical(|ui| {
+                crate::theme::vertical(ui, |ui| {
                     ui.label(RichText::new(&row.source_name).strong());
                     ui.label(RichText::new(&row.preset).small().color(tokens.text_secondary));
                     ui.label(RichText::new(&row.settings).small().color(tokens.text_dim));
