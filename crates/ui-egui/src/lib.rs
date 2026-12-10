@@ -81,6 +81,18 @@ pub fn prepare_ui_frame_with_host(
     fired
 }
 
+/// Hands the root native window to the `craft-ui` runtime before each UI pass (Windows hit-testing,
+/// snap layouts, and initial monitor fit).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn before_ui_pass(ctx: &egui::Context, window: &impl raw_window_handle::HasWindowHandle) {
+    craft_ui::shell::embed::before_ui(ctx, window);
+}
+
+/// Drives the `craft-ui` runtime's root close path from `eframe::App::logic`.
+pub fn run_ui_logic(ctx: &egui::Context) {
+    craft_ui::shell::embed::logic(ctx, || craft_ui::shell::embed::CloseDecision::Close);
+}
+
 /// Renders one headless test frame with the `craft-ui` runtime installed.
 pub fn run_test_ui(mut f: impl FnMut(&mut egui::Ui)) {
     let ctx = egui::Context::default();
