@@ -3,12 +3,18 @@
 //!
 //! `cargo test --workspace` runs one test binary at a time, so a few binaries that mostly wait
 //! (real-media QA conversions, watch-folder settle probes) set the pace for the whole suite. This
-//! overlaps the binaries, except the shared-memory ones in [`ONE_AT_A_TIME`], and runs each one's
-//! tests on fewer threads than `cargo test` would ([`test_threads`]), so the suite as a whole keeps
-//! about one test thread per core instead of one per core in every binary. A binary runs from its package
-//! directory with `CARGO_MANIFEST_DIR` set, as `cargo test` does, and its output is printed in one
-//! block when it finishes. Every binary runs even after one fails, and the failures are listed at
-//! the end.
+//! overlaps the binaries and runs each one's tests on fewer threads than `cargo test` would
+//! ([`test_threads`]), so the suite as a whole keeps about one test thread per core instead of one
+//! per core in every binary. A binary runs from its package directory with `CARGO_MANIFEST_DIR`
+//! set, as `cargo test` does, and its output is printed in one block when it finishes. Every
+//! binary runs even after one fails, and the failures are listed at the end.
+//!
+//! The binaries that open iceoryx2 shared-memory streams (the `encodercraft-shared-stream` and
+//! `encodercraft-source` unit tests, the pipeline and CLI integration tests) run side by side with
+//! the rest too. Doing so still makes iceoryx2's dead-node cleanup panic now and then on Windows
+//! (#374), but `encodercraft-shared-stream` catches that panic, retries the node or service it was
+//! opening and only logs a cleanup that panicked (#416, #417), so the tests pass without a lane of
+//! their own.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -58,49 +64,25 @@ fn test_threads(cores: usize, set: Option<usize>) -> usize {
     set.filter(|&n| n > 0).unwrap_or_else(|| cores.isqrt().max(2))
 }
 
-/// How many binaries run side by side on `cores` when each runs `test_threads` threads: enough to fill the cores,
-/// at least one, and no more than there are `jobs`. The one-at-a-time lane runs next to them, so the suite runs
-/// about `cores + test_threads` test threads: six on a 4-core CI runner, where each of the binaries running side by
-/// side would otherwise have started four.
+/// How many binaries run side by side on `cores` when each runs `test_threads` threads: enough to fill the cores and
+/// one more, and no more than there are `jobs`. The extra one keeps the cores busy while a binary mostly waits
+/// (settle timers, child processes), so the suite runs about `cores + test_threads` test threads: six on a 4-core CI
+/// runner, where each of the binaries running side by side would otherwise have started four.
 fn side_by_side_workers(cores: usize, test_threads: usize, jobs: usize) -> usize {
-    (cores / test_threads.max(1)).max(1).min(jobs)
+    (cores / test_threads.max(1)).max(1).saturating_add(1).min(jobs)
 }
-
-/// Test binaries that open shared-memory streams (iceoryx2), directly or through CLI processes they
-/// start.
-///
-/// Side by side, two of them can create and drop iceoryx2 nodes at the same moment, and on Windows
-/// iceoryx2's dead-node cleanup then panics in one of them. So these run one at a time, next to the
-/// other binaries. A listed file that no longer builds a test binary is an error, so the list cannot
-/// silently go stale.
-const ONE_AT_A_TIME: &[&str] = &[
-    "crates/shared-stream/src/lib.rs",
-    "crates/source/src/lib.rs",
-    "crates/pipeline/tests/conformance.rs",
-    "apps/encodercraft-cli/tests/test_cli.rs",
-];
 
 pub fn run() -> Result<(), String> {
     let binaries = build_test_binaries()?;
     let binary_count = binaries.len();
-    if let Some(missing) = ONE_AT_A_TIME.iter().find(|label| !binaries.iter().any(|binary| binary.label == **label)) {
-        return Err(format!(
-            "xtask/src/testrun.rs runs `{missing}` one at a time, but no test binary is built from it any more; update ONE_AT_A_TIME"
-        ));
-    }
-    let (one_at_a_time, side_by_side): (Vec<_>, Vec<_>) = binaries.into_iter().partition(|binary| ONE_AT_A_TIME.contains(&binary.label.as_str()));
-    let one_at_a_time: VecDeque<Job> = one_at_a_time.into_iter().map(Job::Binary).collect();
-    let mut side_by_side: VecDeque<Job> = side_by_side.into_iter().map(Job::Binary).collect();
+    let mut jobs: VecDeque<Job> = binaries.into_iter().map(Job::Binary).collect();
     // First, so compiling the doc tests overlaps the binaries even when there are few cores.
-    side_by_side.push_front(Job::DocTests);
+    jobs.push_front(Job::DocTests);
 
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let test_threads = test_threads(cores, std::env::var("RUST_TEST_THREADS").ok().and_then(|n| n.parse().ok()));
-    let workers = side_by_side_workers(cores, test_threads, side_by_side.len());
-    println!(
-        "Running {binary_count} test binaries and the doc tests on {cores} cores: {} shared-memory binaries one at a time, the rest {workers} at a time, {test_threads} test threads each...",
-        one_at_a_time.len()
-    );
+    let workers = side_by_side_workers(cores, test_threads, jobs.len());
+    println!("Running {binary_count} test binaries and the doc tests on {cores} cores, {workers} at a time, {test_threads} test threads each...");
     let started = Instant::now();
     let failed = Mutex::new(Vec::new());
     let drain = |queue: &Mutex<VecDeque<Job>>| {
@@ -112,12 +94,10 @@ pub fn run() -> Result<(), String> {
             }
         }
     };
-    let one_at_a_time = Mutex::new(one_at_a_time);
-    let side_by_side = Mutex::new(side_by_side);
+    let jobs = Mutex::new(jobs);
     std::thread::scope(|scope| {
-        scope.spawn(|| drain(&one_at_a_time));
         for _ in 0..workers {
-            scope.spawn(|| drain(&side_by_side));
+            scope.spawn(|| drain(&jobs));
         }
     });
 
@@ -188,17 +168,17 @@ fn run_and_report(job: &Job, test_threads: usize) -> bool {
 mod tests {
     use super::*;
 
-    /// The test threads the whole suite runs: the side-by-side binaries plus the one-at-a-time lane.
+    /// The test threads the whole suite runs.
     fn suite_threads(cores: usize) -> usize {
         let threads = test_threads(cores, None);
-        (side_by_side_workers(cores, threads, 60) + 1) * threads
+        side_by_side_workers(cores, threads, 60) * threads
     }
 
     #[test]
     fn the_suite_keeps_about_one_test_thread_per_core() {
-        assert_eq!(suite_threads(4), 6, "a 4-core CI runner: two binaries side by side and the shared-memory lane, two threads each");
-        assert_eq!(suite_threads(32), 35, "32 cores: six binaries side by side and the lane, five threads each");
-        assert_eq!(side_by_side_workers(1, test_threads(1, None), 60), 1, "one core still runs the binaries");
+        assert_eq!(suite_threads(4), 6, "a 4-core CI runner: three binaries side by side, two threads each");
+        assert_eq!(suite_threads(32), 35, "32 cores: seven binaries side by side, five threads each");
+        assert_eq!(side_by_side_workers(1, test_threads(1, None), 60), 2, "one core runs two binaries, one while the other waits");
         assert_eq!(side_by_side_workers(32, test_threads(32, None), 3), 3, "no more workers than jobs");
         assert_eq!(test_threads(32, Some(1)), 1, "RUST_TEST_THREADS wins");
     }

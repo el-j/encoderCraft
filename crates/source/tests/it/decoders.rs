@@ -9,7 +9,7 @@ const W: usize = 96;
 const H: usize = 64;
 const FRAMES: u64 = 15;
 /// Source frames 0 and 14 of the reference clip, as 8-bit luma.
-const REFERENCE: &[u8] = include_bytes!("fixtures/reference_luma.raw");
+const REFERENCE: &[u8] = include_bytes!("../fixtures/reference_luma.raw");
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
