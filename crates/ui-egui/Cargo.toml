@@ -26,7 +26,7 @@ encodercraft-image-codecs = { workspace = true }
 encodercraft-audio-dsp = { workspace = true }
 encodercraft-source = { workspace = true }
 encodercraft-watch = { workspace = true }
-filmcraft-scopes = { workspace = true }
+craft-scopes = { workspace = true }
 craft-ui = { workspace = true }
 craft-behavior = { workspace = true }
 craft-host = { workspace = true }

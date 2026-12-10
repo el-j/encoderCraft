@@ -1665,6 +1665,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-scopes"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
+dependencies = [
+ "craft-color",
+ "serde",
+]
+
+[[package]]
 name = "craft-settings"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
@@ -2895,6 +2904,7 @@ dependencies = [
  "craft-menu",
  "craft-mesh",
  "craft-platform",
+ "craft-scopes",
  "craft-svg",
  "craft-theme",
  "craft-ui",
@@ -2915,7 +2925,6 @@ dependencies = [
  "encodercraft-spatial-io",
  "encodercraft-video-codecs",
  "encodercraft-watch",
- "filmcraft-scopes",
  "log",
  "raw-window-handle",
  "serde",
@@ -3325,15 +3334,6 @@ dependencies = [
  "rayon",
  "serde",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "filmcraft-scopes"
-version = "0.21.1"
-source = "git+https://github.com/storytold/filmcraft?rev=ac8fd46fbc95ad433514cb418032291938c9f542#ac8fd46fbc95ad433514cb418032291938c9f542"
-dependencies = [
- "filmcraft-color",
- "serde",
 ]
 
 [[package]]
@@ -6049,7 +6049,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -8961,7 +8961,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

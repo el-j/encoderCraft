@@ -1,8 +1,8 @@
-//! Video scopes for the preview monitor. The maths and painters come from `filmcraft-scopes`
+//! Video scopes for the preview monitor. The maths and painters come from `craft-scopes`
 //! (shared across the ArtCraft apps); this module only selects the scope and tiles the result.
 
+use craft_scopes::{Computed, Params, ScopeKind, Signal, compute, paint};
 use egui::ColorImage;
-use filmcraft_scopes::{Computed, ParadeType, Params, ScopeKind, Signal, WaveformType, compute, paint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScopeMode {
@@ -61,7 +61,7 @@ pub fn render(mode: ScopeMode, width: usize, height: usize, rgba: &[u8]) -> Opti
         return None;
     }
     let params = Params::default();
-    match compute(kind, &signal, &params, WaveformType::Rgb, ParadeType::Rgb) {
+    match compute(kind, &signal, &params) {
         Computed::Waveform(w) => {
             let layers: Vec<_> = w.traces.iter().enumerate().map(|(i, g)| (g, trace_color(g.name, i))).collect();
             let (cols, rows, px) = paint::grids(&layers, paint::waveform_reference(w.per_column), 1.0);
@@ -115,6 +115,7 @@ pub fn render(mode: ScopeMode, width: usize, height: usize, rgba: &[u8]) -> Opti
             let (n, _, px) = paint::vectorscope(&v, [1.0, 1.0, 1.0], 1.0, true);
             image(n, n, &px)
         }
+        _ => None,
     }
 }
 
