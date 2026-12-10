@@ -331,17 +331,19 @@ mod tests {
         address
     }
 
-    /// Sends `lines` on one connection and reads the replies until it closes or `count` came.
+    /// Sends each line and reads its reply before sending the next so early closes don't trigger a pipelined TCP RST race.
     fn exchange(address: SocketAddr, lines: &[String], count: usize) -> Vec<Value> {
-        let mut stream = TcpStream::connect(address).unwrap();
+        let stream = TcpStream::connect(address).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        for line in lines {
-            stream.write_all(line.as_bytes()).unwrap();
-        }
+        let mut writer = stream.try_clone().unwrap();
         let mut reader = BufReader::new(stream);
         let mut replies = Vec::new();
         let mut line = String::new();
-        while replies.len() < count && reader.read_line(&mut line).unwrap_or(0) > 0 {
+        for request in lines.iter().take(count) {
+            let _ = writer.write_all(request.as_bytes());
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                break;
+            }
             replies.push(serde_json::from_str(line.trim()).unwrap());
             line.clear();
         }
