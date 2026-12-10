@@ -25,8 +25,13 @@ struct DesktopApp {
 }
 
 impl eframe::App for DesktopApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        encodercraft_ui_egui::run_ui_logic(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.window.update(ui.ctx(), Some(&self.config_dir));
+        encodercraft_ui_egui::before_ui_pass(ui.ctx(), frame);
         self.inner.render(ui);
         // The file dialog asked for in this frame shows after it, owned by the window (craft-dialogs).
         self.inner.show_pending_dialogs(Some(&*frame));
