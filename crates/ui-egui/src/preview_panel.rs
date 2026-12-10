@@ -684,7 +684,7 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
     }
     state.refresh_scope(&ctx);
 
-    ui.vertical(|ui| {
+    crate::theme::vertical(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading(RichText::new("Preview Monitor").size(15.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -697,71 +697,84 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
         ui.add_space(4.0);
 
         let size_px = state.source.size.unwrap_or((16, 9));
-        let available = ui.available_size();
-        let aspect = size_px.0.max(1) as f32 / size_px.1.max(1) as f32;
-        let canvas_height = (available.x / aspect.max(0.1)).clamp(120.0, 260.0);
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(available.x, canvas_height), egui::Sense::click_and_drag());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, tokens.bg_panel_darker);
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0, tokens.border_subtle), StrokeKind::Inside);
+        // Keep the video canvas, A/B split geometry, scopes, and timecode transport LTR regardless of chrome direction.
+        ui.scope(|ui| {
+            ui.style_mut().right_to_left = false;
+            let available = ui.available_size();
+            let aspect = size_px.0.max(1) as f32 / size_px.1.max(1) as f32;
+            let canvas_height = (available.x / aspect.max(0.1)).clamp(120.0, 260.0);
+            let (rect, response) = ui.allocate_exact_size(Vec2::new(available.x, canvas_height), egui::Sense::click_and_drag());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 4.0, tokens.bg_panel_darker);
+            painter.rect_stroke(rect, 4.0, Stroke::new(1.0, tokens.border_subtle), StrokeKind::Inside);
 
-        if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 {
-                let current = match state.zoom {
-                    ZoomMode::Scale(s) => s,
-                    _ => 1.0,
-                };
-                state.zoom = ZoomMode::Scale((current * (1.0 + scroll * 0.002)).clamp(0.25, 16.0));
-            }
-        }
-        let inner = rect.shrink(4.0);
-        let frame_rect = monitor_geom::view_rect(inner, size_px, state.zoom, state.pan);
-        let clip = painter.with_clip_rect(inner);
-        clip.rect_filled(frame_rect, 2.0, Color32::BLACK);
-
-        match state.mode {
-            PreviewMode::Source => {
-                if let Some(ref mut universal) = state.universal_media {
-                    paint_universal_media(ui.ctx(), &clip, frame_rect, &response, universal, &mut state.transport, tokens);
-                } else {
-                    paint_slot(&clip, frame_rect, &state.source, None, tokens);
+            if response.hovered() {
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 {
+                    let current = match state.zoom {
+                        ZoomMode::Scale(s) => s,
+                        _ => 1.0,
+                    };
+                    state.zoom = ZoomMode::Scale((current * (1.0 + scroll * 0.002)).clamp(0.25, 16.0));
                 }
             }
-            PreviewMode::Output => paint_output(&clip, frame_rect, state, tokens),
-            PreviewMode::SideBySideSplit => {
-                if response.dragged()
-                    && let Some(pos) = response.interact_pointer_pos()
-                {
-                    state.split_fraction = monitor_geom::split_fraction(pos.x, frame_rect);
-                }
-                let (left, right) = monitor_geom::split_rects(frame_rect, state.split_fraction);
-                if let Some(ref mut universal) = state.universal_media {
-                    let left_clip = clip.with_clip_rect(left.intersect(inner));
-                    paint_universal_media(ui.ctx(), &left_clip, frame_rect, &response, universal, &mut state.transport, tokens);
-                } else {
-                    paint_slot(&clip, frame_rect, &state.source, Some(left.intersect(inner)), tokens);
-                }
-                paint_slot(&clip, frame_rect, &state.output, Some(right.intersect(inner)), tokens);
-                clip.line_segment(
-                    [Pos2::new(left.max.x, frame_rect.min.y), Pos2::new(left.max.x, frame_rect.max.y)],
-                    Stroke::new(1.5, tokens.status_processing),
-                );
-            }
-        }
-        if state.universal_media.is_none() && state.mode != PreviewMode::SideBySideSplit && response.dragged() && state.zoom != ZoomMode::Fit {
-            state.pan += response.drag_delta();
-        }
-        if response.double_clicked() {
-            state.zoom = ZoomMode::Fit;
-            state.pan = Vec2::ZERO;
-            if let Some(UniversalMediaState::Spatial3D(ref mut s)) = state.universal_media {
-                s.reset_camera();
-            }
-        }
+            let inner = rect.shrink(4.0);
+            let frame_rect = monitor_geom::view_rect(inner, size_px, state.zoom, state.pan);
+            let clip = painter.with_clip_rect(inner);
+            clip.rect_filled(frame_rect, 2.0, Color32::BLACK);
 
-        paint_overlays(&clip, frame_rect, state, tokens);
-        clip.rect_stroke(frame_rect, 2.0, Stroke::new(1.0, tokens.border_strong), StrokeKind::Inside);
+            match state.mode {
+                PreviewMode::Source => {
+                    if let Some(ref mut universal) = state.universal_media {
+                        paint_universal_media(ui.ctx(), &clip, frame_rect, &response, universal, &mut state.transport, tokens);
+                    } else {
+                        paint_slot(&clip, frame_rect, &state.source, None, tokens);
+                    }
+                }
+                PreviewMode::Output => paint_output(&clip, frame_rect, state, tokens),
+                PreviewMode::SideBySideSplit => {
+                    if response.dragged()
+                        && let Some(pos) = response.interact_pointer_pos()
+                    {
+                        state.split_fraction = monitor_geom::split_fraction(pos.x, frame_rect);
+                    }
+                    let (left, right) = monitor_geom::split_rects(frame_rect, state.split_fraction);
+                    if let Some(ref mut universal) = state.universal_media {
+                        let left_clip = clip.with_clip_rect(left.intersect(inner));
+                        paint_universal_media(ui.ctx(), &left_clip, frame_rect, &response, universal, &mut state.transport, tokens);
+                    } else {
+                        paint_slot(&clip, frame_rect, &state.source, Some(left.intersect(inner)), tokens);
+                    }
+                    paint_slot(&clip, frame_rect, &state.output, Some(right.intersect(inner)), tokens);
+                    clip.line_segment(
+                        [Pos2::new(left.max.x, frame_rect.min.y), Pos2::new(left.max.x, frame_rect.max.y)],
+                        Stroke::new(1.5, tokens.status_processing),
+                    );
+                }
+            }
+            if state.universal_media.is_none() && state.mode != PreviewMode::SideBySideSplit && response.dragged() && state.zoom != ZoomMode::Fit {
+                state.pan += response.drag_delta();
+            }
+            if response.double_clicked() {
+                state.zoom = ZoomMode::Fit;
+                state.pan = Vec2::ZERO;
+                if let Some(UniversalMediaState::Spatial3D(ref mut s)) = state.universal_media {
+                    s.reset_camera();
+                }
+            }
+
+            paint_overlays(&clip, frame_rect, state, tokens);
+            clip.rect_stroke(frame_rect, 2.0, Stroke::new(1.0, tokens.border_strong), StrokeKind::Inside);
+
+            if let Some(tex) = &state.scope_texture {
+                let width = ui.available_width();
+                ui.add_space(4.0);
+                ui.add(egui::Image::new((tex.id(), Vec2::new(width, 90.0))).fit_to_exact_size(Vec2::new(width, 90.0)));
+            }
+
+            ui.add_space(4.0);
+            transport_bar(ui, state, tokens);
+        });
 
         let caption = match (&state.mode, job) {
             (_, None) => "No Active Clip Selected".to_string(),
@@ -772,15 +785,6 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
         if let Some(err) = &state.render_error {
             ui.label(RichText::new(format!("Preview render failed: {err}")).small().color(tokens.status_failed));
         }
-
-        if let Some(tex) = &state.scope_texture {
-            let width = ui.available_width();
-            ui.add_space(4.0);
-            ui.add(egui::Image::new((tex.id(), Vec2::new(width, 90.0))).fit_to_exact_size(Vec2::new(width, 90.0)));
-        }
-
-        ui.add_space(4.0);
-        transport_bar(ui, state, tokens);
     });
 }
 
@@ -1446,7 +1450,7 @@ mod tests {
 
         let deadline = Instant::now() + std::time::Duration::from_secs(20);
         while Instant::now() < deadline {
-            egui::__run_test_ui(|ui| app.render(ui));
+            crate::run_test_ui(|ui| app.render(ui));
             let completed = queue.list_jobs().iter().any(|job| job.status == encodercraft_core::JobStatus::Completed);
             let preview_ready = app.preview_state.source.texture.is_some();
             if completed && preview_ready {

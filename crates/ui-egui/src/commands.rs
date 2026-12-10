@@ -53,6 +53,7 @@ pub enum AppCommand {
     ShowLog,
     Quit,
     Preferences,
+    ThemeSystem,
     ThemeDark,
     ThemeLight,
     ThemeHighContrast,
@@ -86,6 +87,13 @@ pub enum AppCommand {
     ResetWorkspace,
     DeleteWorkspace,
     SetPanelVisibility,
+    JoinDiscord,
+    ArtCraftWebsite,
+    OpenGitHub,
+    ReportIssue,
+    RevealLogFiles,
+    SystemReport,
+    CheckForUpdates,
     About,
 }
 
@@ -221,7 +229,8 @@ pub const COMMANDS: &[CommandInfo] = &[
     ),
     info(AppCommand::Quit, "file.quit", "Quit encoderCraft", Menu::File, Some(Shortcut::cmd(Key::Q)), Some("app.quit"), true),
     info(AppCommand::Preferences, "edit.preferences", "Preferences...", Menu::Edit, Some(Shortcut::cmd(Key::Comma)), Some("preferences.get"), false),
-    info(AppCommand::ThemeDark, "edit.theme_dark", "Theme: Dark", Menu::Edit, None, Some("preferences.set_theme"), true),
+    info(AppCommand::ThemeSystem, "edit.theme_system", "Theme: Match System", Menu::Edit, None, Some("preferences.set_theme"), true),
+    info(AppCommand::ThemeDark, "edit.theme_dark", "Theme: Dark", Menu::Edit, None, Some("preferences.set_theme"), false),
     info(AppCommand::ThemeLight, "edit.theme_light", "Theme: Light", Menu::Edit, None, Some("preferences.set_theme"), false),
     info(AppCommand::ThemeHighContrast, "edit.theme_high_contrast", "Theme: High Contrast", Menu::Edit, None, Some("preferences.set_theme"), false),
     info(AppCommand::StartQueue, "queue.start", "Start Queue", Menu::Queue, Some(Shortcut::plain(Key::Enter)), Some("queue.start"), false),
@@ -293,7 +302,22 @@ pub const COMMANDS: &[CommandInfo] = &[
     context_info(AppCommand::ResetWorkspace, "workspace.reset", "Reset Workspace", Menu::Window, Some("workspace.reset")),
     context_info(AppCommand::DeleteWorkspace, "workspace.delete", "Delete Workspace", Menu::Window, Some("workspace.delete")),
     context_info(AppCommand::SetPanelVisibility, "workspace.set_visibility", "Set Panel Visibility", Menu::Window, Some("workspace.set_visibility")),
-    info(AppCommand::About, "help.about", "About encoderCraft", Menu::Help, None, Some("app.about"), false),
+    info(AppCommand::JoinDiscord, "help.discord", "Join the ArtCraft Discord...", Menu::Help, None, Some("app.help_link"), false),
+    info(AppCommand::ArtCraftWebsite, "help.website", "ArtCraft Website", Menu::Help, None, Some("app.help_link"), false),
+    info(AppCommand::OpenGitHub, "help.github", "encoderCraft on GitHub", Menu::Help, None, Some("app.help_link"), false),
+    info(AppCommand::ReportIssue, "help.report_issue", "Report an Issue...", Menu::Help, None, Some("app.help_link"), false),
+    info(AppCommand::RevealLogFiles, "help.reveal_log_files", "Reveal Log Files...", Menu::Help, None, Some("app.log_files"), true),
+    info(
+        AppCommand::SystemReport,
+        "help.system_compatibility_report",
+        "System Compatibility Report...",
+        Menu::Help,
+        None,
+        Some("app.system_report"),
+        false,
+    ),
+    info(AppCommand::CheckForUpdates, "help.check_for_updates", "Check for Updates...", Menu::Help, None, Some("app.check_for_updates"), true),
+    info(AppCommand::About, "help.about", "About encoderCraft", Menu::Help, None, Some("app.about"), true),
 ];
 
 impl AppCommand {
@@ -396,7 +420,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    const ALL: [AppCommand; 49] = [
+    const ALL: [AppCommand; 57] = [
         AppCommand::AddMedia,
         AppCommand::AddFolder,
         AppCommand::AddMediaItem,
@@ -413,6 +437,7 @@ mod tests {
         AppCommand::ShowLog,
         AppCommand::Quit,
         AppCommand::Preferences,
+        AppCommand::ThemeSystem,
         AppCommand::ThemeDark,
         AppCommand::ThemeLight,
         AppCommand::ThemeHighContrast,
@@ -445,6 +470,13 @@ mod tests {
         AppCommand::ResetWorkspace,
         AppCommand::DeleteWorkspace,
         AppCommand::SetPanelVisibility,
+        AppCommand::JoinDiscord,
+        AppCommand::ArtCraftWebsite,
+        AppCommand::OpenGitHub,
+        AppCommand::ReportIssue,
+        AppCommand::RevealLogFiles,
+        AppCommand::SystemReport,
+        AppCommand::CheckForUpdates,
         AppCommand::About,
     ];
 

@@ -166,7 +166,7 @@ pub fn render_preset_editor(
     Window::new(RichText::new("Preset Settings - Create Encoding Preset").strong()).open(&mut is_open).default_width(520.0).resizable(false).show(
         ctx,
         |ui| {
-            ui.vertical(|ui| {
+            crate::theme::vertical(ui, |ui| {
                 if let Some(ref err) = state.error_message {
                     ui.colored_label(tokens.status_failed, err);
                     ui.add_space(4.0);

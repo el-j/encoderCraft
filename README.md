@@ -20,7 +20,7 @@ Originally developed under username **`el-j`** (`github.com/el-j/encoderCraft`),
 
 `encoderCraft` has transitioned from initial workspace foundations into a battle-tested, production-ready universal media transcoding suite. Below is an executive overview of what has landed and what is actively in development.
 
-### ✅ What is Already Done (Milestones M0 – M52, v0.1.0-beta.2 Release)
+### ✅ What is Already Done (Milestones M0 – M52, v0.1.0-beta.3 Release)
 
 - **Universal Creative Suite Interoperability (Milestone 30 & 39):**
   - Clean-room ingestion, parsing, and conversion for standard Adobe project files: Premiere Pro (`.prproj` gzipped XML), After Effects (`.aep` RIFX chunks), InDesign (`.indd` / `.idml`), Illustrator (`.ai` dual-stream PDF/PGF), Photoshop (`.psd` / `.psb` layer trees), and Audition (`.sesx` multitrack XML).
@@ -100,7 +100,7 @@ Originally developed under username **`el-j`** (`github.com/el-j/encoderCraft`),
 
 ```mermaid
 flowchart LR
-    subgraph Completed ["✅ Completed (M0 - M52 · v0.1.0-beta.2)"]
+    subgraph Completed ["✅ Completed (M0 - M52 · v0.1.0-beta.3)"]
         M30_41["M30-M41: Formats, Codecs & Transforms"]
         M42_49["M42-M49: Providers, Media Integrity & Preview"]
         M50_52["M50-M52: craft-libs Consolidation & Universal Parity"]
@@ -283,6 +283,18 @@ cargo run --release -p encodercraft-cli -- watch --dir /Volumes/Media/HotFolder/
 # Launch JSON-RPC stdio server for Claude, Antigravity, and AI Agents
 cargo run --release -p encodercraft-cli -- mcp
 ```
+
+### 5. Driving the Open Window from an Agent
+The desktop app can open a control port, and `mcp --bridge` gives an agent MCP tools that act on that window instead of a headless engine:
+```bash
+# A random 64-hex-character session token, shared through the environment only
+export ENCODERCRAFT_CONTROL_TOKEN=$(openssl rand -hex 32)
+cargo run --release -p encodercraft -- --control 9886
+
+# In another terminal, with the same ENCODERCRAFT_CONTROL_TOKEN
+cargo run --release -p encodercraft-cli -- mcp --automation-read-root <dir> --automation-write-root <dir> --bridge 127.0.0.1:9886
+```
+The window listens on 127.0.0.1 only, and only when both `--control` and the token are given. Every request must carry the token. The bridge offers `encodercraft_list_commands` and `encodercraft_execute_command`, which run on the window's queue, plus `encodercraft_window_status`, `encodercraft_window_inspect` and `encodercraft_screenshot` (the window as a PNG). File paths in command parameters must lie inside the automation roots, as with the headless server.
 
 ---
 

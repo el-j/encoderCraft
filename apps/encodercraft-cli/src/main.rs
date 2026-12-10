@@ -14,7 +14,7 @@ use encodercraft_demux::probe_file;
 use encodercraft_dispatch::DispatchClient;
 use encodercraft_engine::{EngineIpcHandler, LossyConversionKey, QueueManager};
 use encodercraft_ipc::IpcServer;
-use encodercraft_mcp::McpServer;
+use encodercraft_mcp::{AutomationRoots, Bridge, McpBridgeServer, McpServer};
 use encodercraft_presets::{PresetRegistry, evaluate_preset};
 use encodercraft_watch::{WatchFolderConfig, WatchFolderService};
 
@@ -51,7 +51,7 @@ fn run() -> Result<(), EncoderError> {
         Some("stream-test") => stream::cmd_stream_test(&args[2..])?,
         Some("lut-convert") => cmd_lut_convert(&args[2..])?,
         Some("caption-convert") => cmd_caption_convert(&args[2..])?,
-        Some("mcp") => cmd_mcp()?,
+        Some("mcp") => cmd_mcp(&args[2..])?,
         Some("--version") | Some("-V") => println!("encodercraft-cli {}", env!("CARGO_PKG_VERSION")),
         Some("--help") | Some("-h") | Some("help") => print_usage(),
         Some(cmd) => {
@@ -112,7 +112,9 @@ fn print_usage() {
     println!("  command execute <id> [json-params]     Execute a shared command on the running instance");
     println!("  watch <dir> -p <preset> -o <out_dir>    Start automated directory monitor");
     println!("  daemon [--port <port>]                  Run background IPC daemon");
-    println!("  mcp                                     Run Model Context Protocol server over stdio");
+    println!("  mcp --automation-read-root <dir> --automation-write-root <dir> [--bridge 127.0.0.1:<port>]");
+    println!("                                          Run sandboxed Model Context Protocol server over stdio; with --bridge,");
+    println!("                                          drive the window started with --control (token in {})", encodercraft_mcp::bridge::TOKEN_VAR);
 }
 
 /// Parses `25`, `29.97` or `30000/1001` into an exact frame rate.
@@ -199,10 +201,16 @@ fn submit_cli_job(queue: &QueueManager, spec: CraftJobSpec) -> Result<String, En
 
 fn new_cli_queue(limits: encodercraft_pipeline::PipelineLimits) -> QueueManager {
     let queue = QueueManager::new_in_memory_with_limits(limits);
+    configure_default_preferences(&queue);
+    queue
+}
+
+fn configure_default_preferences(queue: &QueueManager) {
     if let Some(path) = encodercraft_engine::default_preferences_path() {
         queue.set_conversion_preferences_path(path);
+    } else {
+        queue.set_conversion_preferences_memory();
     }
-    queue
 }
 
 fn parse_memory_mib(option: &str, value: &str) -> Result<usize, EncoderError> {
@@ -1025,9 +1033,7 @@ fn cmd_watch(args: &[String]) -> Result<(), EncoderError> {
     }
 
     let queue = Arc::new(QueueManager::new_in_memory());
-    if let Some(path) = encodercraft_engine::default_preferences_path() {
-        queue.set_conversion_preferences_path(path);
-    }
+    configure_default_preferences(&queue);
     let mut service = WatchFolderService::new(default_preset_registry());
     service.add_config(WatchFolderConfig::new("cli-watch", watch_dir.clone(), out_dir, preset));
 
@@ -1058,9 +1064,7 @@ fn cmd_daemon(args: &[String]) -> Result<(), EncoderError> {
     }
 
     let queue_mgr = Arc::new(QueueManager::new_in_memory());
-    if let Some(path) = encodercraft_engine::default_preferences_path() {
-        queue_mgr.set_conversion_preferences_path(path);
-    }
+    configure_default_preferences(&queue_mgr);
     let preset_registry = Arc::new(Mutex::new(default_preset_registry()));
 
     let handler = Arc::new(EngineIpcHandler::new(queue_mgr.clone(), preset_registry));
@@ -1086,18 +1090,98 @@ fn cmd_daemon(args: &[String]) -> Result<(), EncoderError> {
     }
 }
 
-fn cmd_mcp() -> Result<(), EncoderError> {
-    let queue_mgr = Arc::new(QueueManager::new_in_memory());
-    if let Some(path) = encodercraft_engine::default_preferences_path() {
-        queue_mgr.set_conversion_preferences_path(path);
-    }
-    let preset_registry = Arc::new(Mutex::new(default_preset_registry()));
-    let server = McpServer::new(queue_mgr, preset_registry);
+/// `encodercraft-cli mcp`'s options: the automation roots, which are always required, and the window to drive
+/// instead of a headless engine (`--bridge`).
+struct McpOptions {
+    roots: AutomationRoots,
+    bridge: Option<String>,
+}
 
+fn parse_mcp_options(args: &[String]) -> Result<McpOptions, EncoderError> {
+    let mut read_root: Option<PathBuf> = None;
+    let mut write_root: Option<PathBuf> = None;
+    let mut bridge: Option<String> = None;
+    let mut idx = 0;
+
+    while let Some(arg) = args.get(idx) {
+        if let Some(val) = arg.strip_prefix("--automation-read-root=") {
+            read_root = Some(PathBuf::from(val));
+            idx += 1;
+        } else if let Some(val) = arg.strip_prefix("--automation-write-root=") {
+            write_root = Some(PathBuf::from(val));
+            idx += 1;
+        } else if arg == "--automation-read-root" {
+            let val = args.get(idx + 1).ok_or_else(|| EncoderError::InvalidJobSpec("--automation-read-root requires a directory path".into()))?;
+            read_root = Some(PathBuf::from(val));
+            idx += 2;
+        } else if arg == "--automation-write-root" {
+            let val = args.get(idx + 1).ok_or_else(|| EncoderError::InvalidJobSpec("--automation-write-root requires a directory path".into()))?;
+            write_root = Some(PathBuf::from(val));
+            idx += 2;
+        } else if let Some(val) = arg.strip_prefix("--bridge=") {
+            bridge = Some(val.to_owned());
+            idx += 1;
+        } else if arg == "--bridge" {
+            let val = args.get(idx + 1).ok_or_else(|| EncoderError::InvalidJobSpec("--bridge requires an address (127.0.0.1:<port>)".into()))?;
+            bridge = Some(val.clone());
+            idx += 2;
+        } else {
+            return Err(EncoderError::InvalidJobSpec(format!(
+                "unknown mcp option '{arg}'; expected --automation-read-root <dir> --automation-write-root <dir> [--bridge 127.0.0.1:<port>]"
+            )));
+        }
+    }
+
+    let read = read_root
+        .ok_or_else(|| EncoderError::InvalidJobSpec("encodercraft-cli mcp requires --automation-read-root and --automation-write-root".into()))?;
+    let write = write_root
+        .ok_or_else(|| EncoderError::InvalidJobSpec("encodercraft-cli mcp requires --automation-read-root and --automation-write-root".into()))?;
+    Ok(McpOptions { roots: AutomationRoots::new(read, write)?, bridge })
+}
+
+fn cmd_mcp(args: &[String]) -> Result<(), EncoderError> {
+    let McpOptions { roots, bridge } = parse_mcp_options(args)?;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-
+    if let Some(address) = bridge {
+        // The window started with `--control` runs the tools; the token comes from the environment, as the window
+        // reads it, so it never appears on a command line.
+        let token = std::env::var(encodercraft_mcp::bridge::TOKEN_VAR).ok();
+        let bridge = Bridge::new(&address, token.as_deref()).map_err(|e| EncoderError::InvalidJobSpec(format!("mcp --bridge: {e}")))?;
+        return McpBridgeServer::new(bridge, roots)
+            .run_stdio(stdin.lock(), stdout.lock())
+            .map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")));
+    }
+    let queue_mgr = Arc::new(QueueManager::new_in_memory());
+    configure_default_preferences(&queue_mgr);
+    let preset_registry = Arc::new(Mutex::new(default_preset_registry()));
+    let server = McpServer::with_roots(queue_mgr, preset_registry, roots);
     server.run_stdio(stdin.lock(), stdout.lock()).map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")))
+}
+
+#[cfg(test)]
+mod mcp_cli_tests {
+    use super::*;
+
+    #[test]
+    fn mcp_refuses_to_start_without_both_automation_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_string_lossy().into_owned();
+
+        assert!(parse_mcp_options(&[]).is_err());
+        assert!(parse_mcp_options(&["--automation-read-root".into(), d.clone()]).is_err());
+        assert!(parse_mcp_options(&["--automation-write-root".into(), d.clone()]).is_err());
+        assert!(parse_mcp_options(&["--unknown-flag".into()]).is_err());
+        // Driving the window needs the roots as much as the headless engine does.
+        assert!(parse_mcp_options(&["--bridge".into(), "127.0.0.1:9886".into()]).is_err());
+
+        let missing = dir.path().join("does-not-exist").to_string_lossy().into_owned();
+        assert!(parse_mcp_options(&["--automation-read-root".into(), missing, "--automation-write-root".into(), d.clone(),]).is_err());
+
+        let options = parse_mcp_options(&["--automation-read-root".into(), d.clone(), format!("--automation-write-root={d}")]).unwrap();
+        assert_eq!(options.roots.read_root(), options.roots.write_root());
+        assert!(options.bridge.is_none());
+    }
 }
 
 fn default_preset_registry() -> PresetRegistry {

@@ -11,6 +11,8 @@ use encodercraft_geom::ScaleMode;
 use encodercraft_pipeline::SourceInventory;
 use encodercraft_source::MediaProbe;
 
+use crate::file_dialogs::{self, FileDialog, first};
+use crate::i18n::tl;
 use crate::preview_decoder::{PreviewDecoder, PreviewEvent};
 use crate::queue_panel::{INLINE_CONTAINERS, default_preset_for_container, presets_for_container};
 use crate::theme::Tokens;
@@ -39,17 +41,17 @@ pub enum InspectorTab {
 impl InspectorTab {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Video => "Video",
-            Self::Composition => "Composition",
-            Self::Layout => "Layout",
-            Self::Cad => "CAD",
-            Self::Layers => "Layers",
-            Self::Audio => "Audio",
-            Self::Effects => "Effects",
-            Self::Captions => "Captions",
-            Self::Publish => "Publish",
-            Self::Loudness => "Loudness",
-            Self::Metadata => "Metadata",
+            Self::Video => tl!("Video"),
+            Self::Composition => tl!("Composition"),
+            Self::Layout => tl!("Layout"),
+            Self::Cad => tl!("CAD"),
+            Self::Layers => tl!("Layers"),
+            Self::Audio => tl!("Audio"),
+            Self::Effects => tl!("Effects"),
+            Self::Captions => tl!("Captions"),
+            Self::Publish => tl!("Publish"),
+            Self::Loudness => tl!("Loudness"),
+            Self::Metadata => tl!("Metadata"),
         }
     }
 }
@@ -277,12 +279,12 @@ pub enum CropAspectPreset {
 impl CropAspectPreset {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Custom => "Custom",
-            Self::Square1x1 => "1:1 Square",
-            Self::Standard4x3 => "4:3 Standard",
-            Self::Widescreen16x9 => "16:9 Widescreen",
-            Self::Vertical9x16 => "9:16 Vertical (Reels/TikTok)",
-            Self::Anamorphic239x1 => "2.39:1 Cinemascope",
+            Self::Custom => tl!("Custom"),
+            Self::Square1x1 => tl!("1:1 Square"),
+            Self::Standard4x3 => tl!("4:3 Standard"),
+            Self::Widescreen16x9 => tl!("16:9 Widescreen"),
+            Self::Vertical9x16 => tl!("9:16 Vertical (Reels/TikTok)"),
+            Self::Anamorphic239x1 => tl!("2.39:1 Cinemascope"),
         }
     }
 
@@ -371,6 +373,15 @@ pub fn format_timecode(frame: u64, fps: f64) -> String {
 }
 
 /// Renders the export settings inspector modal window.
+/// The output target of the job the inspector edits, for a file dialog's answer that comes on a later frame.
+fn editing_target<'a>(state: &'a mut InspectorState, job_id: &str, target_id: &str) -> Option<&'a mut OutputTarget> {
+    let spec = state.job_spec.as_mut()?;
+    if spec.job_id != job_id {
+        return None;
+    }
+    spec.targets.iter_mut().find(|target| target.target_id == target_id)
+}
+
 pub fn render_inspector_modal(ctx: &egui::Context, state: &mut InspectorState, tokens: &Tokens, on_save: &mut Option<CraftJobSpec>) {
     if !state.is_open {
         return;
@@ -418,9 +429,13 @@ pub fn render_inspector_modal(ctx: &egui::Context, state: &mut InspectorState, t
 
     let mut current_spec = state.job_spec.take();
 
-    Window::new("Export Settings").open(&mut is_open).resizable(true).collapsible(false).default_size([880.0, 600.0]).min_size([720.0, 480.0]).show(
-        ctx,
-        |ui| {
+    Window::new(tl!("Export Settings"))
+        .open(&mut is_open)
+        .resizable(true)
+        .collapsible(false)
+        .default_size([880.0, 600.0])
+        .min_size([720.0, 480.0])
+        .show(ctx, |ui| {
             if let Some(ref mut spec) = current_spec {
                 ui.horizontal(|ui| {
                     // --- Left Side: Preview Monitor (Source / Output Tabs & Scrubber) ---
@@ -448,18 +463,21 @@ pub fn render_inspector_modal(ctx: &egui::Context, state: &mut InspectorState, t
                                 let a_kbps = 320;
                                 let est_mb = calculate_estimated_size_mb(duration, v_kbps, a_kbps);
 
-                                let dur_label = if duration > 0.05 { format!("{duration:.1} s") } else { "60 s est.".into() };
+                                let dur_label = if duration > 0.05 { format!("{duration:.1} s") } else { tl!("60 s est.").to_owned() };
                                 ui.label(
-                                    RichText::new(format!("Est. File Size: {est_mb:.1} MB ({dur_label} at {v_kbps} kbps)"))
-                                        .small()
-                                        .color(tokens.text_dim),
+                                    RichText::new(crate::i18n::fill(
+                                        "Est. File Size: {size} MB ({duration} at {bitrate} kbps)",
+                                        &[("size", &format!("{est_mb:.1}")), ("duration", &dur_label), ("bitrate", &v_kbps.to_string())],
+                                    ))
+                                    .small()
+                                    .color(tokens.text_dim),
                                 );
 
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.button(RichText::new("Save & Apply").strong()).clicked() {
+                                    if ui.button(RichText::new(tl!("Save & Apply")).strong()).clicked() {
                                         should_save = true;
                                     }
-                                    if ui.button("Cancel").clicked() {
+                                    if ui.button(tl!("Cancel")).clicked() {
                                         should_close = true;
                                     }
                                 });
@@ -468,10 +486,9 @@ pub fn render_inspector_modal(ctx: &egui::Context, state: &mut InspectorState, t
                     );
                 });
             } else {
-                ui.label("No job selected for inspection.");
+                ui.label(tl!("No job selected for inspection."));
             }
-        },
-    );
+        });
 
     if should_close {
         is_open = false;
@@ -491,9 +508,9 @@ pub fn render_inspector_modal(ctx: &egui::Context, state: &mut InspectorState, t
 
 fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut CraftJobSpec, tokens: &Tokens) {
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.preview_tab, PreviewTabMode::Source, "Source");
-        ui.selectable_value(&mut state.preview_tab, PreviewTabMode::Output, "Output");
-        ui.selectable_value(&mut state.preview_tab, PreviewTabMode::Compare, "Split Compare");
+        ui.selectable_value(&mut state.preview_tab, PreviewTabMode::Source, tl!("Source"));
+        ui.selectable_value(&mut state.preview_tab, PreviewTabMode::Output, tl!("Output"));
+        ui.selectable_value(&mut state.preview_tab, PreviewTabMode::Compare, tl!("Split Compare"));
 
         ui.add_space(6.0);
         ui.separator();
@@ -501,7 +518,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
 
         // Interactive Source Cropping Tool (AME Parity: Source Crop Tool)
         let crop_active = state.crop_interactive;
-        if ui.selectable_label(crop_active, "✂ Crop Tool").clicked() {
+        if ui.selectable_label(crop_active, tl!("✂ Crop Tool")).clicked() {
             state.crop_interactive = !state.crop_interactive;
             if state.crop_interactive {
                 state.preview_tab = PreviewTabMode::Source;
@@ -554,9 +571,13 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
     if state.preview_tab == PreviewTabMode::Compare {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Split:").small().color(tokens.text_dim));
+            ui.label(RichText::new(tl!("Split:")).small().color(tokens.text_dim));
             let pct = (state.compare_split_fraction * 100.0) as u32;
-            ui.add(egui::Slider::new(&mut state.compare_split_fraction, 0.0..=1.0).show_value(false).text(format!("{pct}% Out")));
+            ui.add(
+                egui::Slider::new(&mut state.compare_split_fraction, 0.0..=1.0)
+                    .show_value(false)
+                    .text(crate::i18n::fill("{percent}% Out", &[("percent", &pct.to_string())])),
+            );
         });
     }
 
@@ -591,14 +612,14 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                 painter.text(
                     egui::pos2(rect.min.x + 6.0, rect.min.y + 6.0),
                     egui::Align2::LEFT_TOP,
-                    "SOURCE",
+                    tl!("SOURCE"),
                     egui::FontId::proportional(10.0),
                     egui::Color32::WHITE,
                 );
                 painter.text(
                     egui::pos2(rect.max.x - 6.0, rect.min.y + 6.0),
                     egui::Align2::RIGHT_TOP,
-                    "OUTPUT",
+                    tl!("OUTPUT"),
                     egui::FontId::proportional(10.0),
                     tokens.accent_primary,
                 );
@@ -700,7 +721,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                     painter.text(
                         egui::pos2(rect.min.x + 8.0, badge_y),
                         egui::Align2::LEFT_TOP,
-                        "[TIME-CODE OVERLAY]",
+                        tl!("[TIME-CODE OVERLAY]"),
                         egui::FontId::monospace(9.0),
                         egui::Color32::from_rgb(255, 200, 50),
                     );
@@ -710,7 +731,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                     painter.text(
                         egui::pos2(rect.min.x + 8.0, badge_y),
                         egui::Align2::LEFT_TOP,
-                        "[NAME OVERLAY]",
+                        tl!("[NAME OVERLAY]"),
                         egui::FontId::monospace(9.0),
                         egui::Color32::from_rgb(100, 220, 255),
                     );
@@ -720,7 +741,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                     painter.text(
                         egui::pos2(rect.min.x + 8.0, badge_y),
                         egui::Align2::LEFT_TOP,
-                        "[WATERMARK]",
+                        tl!("[WATERMARK]"),
                         egui::FontId::monospace(9.0),
                         egui::Color32::from_rgb(200, 255, 100),
                     );
@@ -730,7 +751,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                     painter.text(
                         egui::pos2(rect.min.x + 8.0, badge_y),
                         egui::Align2::LEFT_TOP,
-                        "[VIDEO LIMITER]",
+                        tl!("[VIDEO LIMITER]"),
                         egui::FontId::monospace(9.0),
                         egui::Color32::from_rgb(255, 120, 120),
                     );
@@ -740,7 +761,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                     painter.text(
                         egui::pos2(rect.min.x + 8.0, badge_y),
                         egui::Align2::LEFT_TOP,
-                        "[SDR CONFORM]",
+                        tl!("[SDR CONFORM]"),
                         egui::FontId::monospace(9.0),
                         egui::Color32::from_rgb(200, 150, 255),
                     );
@@ -749,9 +770,9 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
         } else {
             ui.centered_and_justified(|ui| {
                 let msg = match state.preview_tab {
-                    PreviewTabMode::Source => "Source Preview (Loading / Standby)",
-                    PreviewTabMode::Output => "Output Preview with Target Scaling",
-                    PreviewTabMode::Compare => "Split Screen Compare (Source vs Output)",
+                    PreviewTabMode::Source => tl!("Source Preview (Loading / Standby)"),
+                    PreviewTabMode::Output => tl!("Output Preview with Target Scaling"),
+                    PreviewTabMode::Compare => tl!("Split Screen Compare (Source vs Output)"),
                 };
                 ui.label(RichText::new(msg).color(tokens.text_dim));
             });
@@ -766,16 +787,16 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
         crop_cfg.enabled = true;
         ui.add_space(3.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Margins:").small().strong());
-            ui.label(RichText::new("L:").small());
+            ui.label(RichText::new(tl!("Margins:")).small().strong());
+            ui.label(RichText::new(tl!("L:")).small());
             ui.add(egui::DragValue::new(&mut crop_cfg.left).range(0..=3840).speed(1));
-            ui.label(RichText::new("T:").small());
+            ui.label(RichText::new(tl!("T:")).small());
             ui.add(egui::DragValue::new(&mut crop_cfg.top).range(0..=2160).speed(1));
-            ui.label(RichText::new("R:").small());
+            ui.label(RichText::new(tl!("R:")).small());
             ui.add(egui::DragValue::new(&mut crop_cfg.right).range(0..=3840).speed(1));
-            ui.label(RichText::new("B:").small());
+            ui.label(RichText::new(tl!("B:")).small());
             ui.add(egui::DragValue::new(&mut crop_cfg.bottom).range(0..=2160).speed(1));
-            if ui.small_button("Reset").clicked() {
+            if ui.small_button(tl!("Reset")).clicked() {
                 crop_cfg.left = 0;
                 crop_cfg.top = 0;
                 crop_cfg.right = 0;
@@ -819,11 +840,11 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
             dur_tick = *duration_ticks;
         }
 
-        let mark_in = ui.button("Set In (I)").on_hover_text("Mark in-point for transcode range (I)").clicked()
+        let mark_in = ui.button(tl!("Set In (I)")).on_hover_text(tl!("Mark in-point for transcode range (I)")).clicked()
             || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::I)));
-        let mark_out = ui.button("Set Out (O)").on_hover_text("Mark out-point for transcode range (O)").clicked()
+        let mark_out = ui.button(tl!("Set Out (O)")).on_hover_text(tl!("Mark out-point for transcode range (O)")).clicked()
             || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::O)));
-        let reset_range = ui.button("Reset Range (Alt+X)").on_hover_text("Clear In/Out mark points (Alt+X)").clicked()
+        let reset_range = ui.button(tl!("Reset Range (Alt+X)")).on_hover_text(tl!("Clear In/Out mark points (Alt+X)")).clicked()
             || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::X)));
 
         if mark_in && let SourceDescriptor::File { start_tick, duration_ticks, timebase, .. } = &mut spec.source {
@@ -853,10 +874,13 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
         }
 
         let range_label = match (in_tick, dur_tick) {
-            (None, None) => "Range: Entire Sequence".to_string(),
-            (Some(s), None) => format!("Range: In @ frame {s}"),
-            (None, Some(d)) => format!("Range: 0 – frame {}", d.saturating_sub(1)),
-            (Some(s), Some(d)) => format!("Range: Frame {s} – Frame {}", s.saturating_add(d.saturating_sub(1))),
+            (None, None) => tl!("Range: Entire Sequence").to_owned(),
+            (Some(s), None) => crate::i18n::fill("Range: In @ frame {frame}", &[("frame", &s.to_string())]),
+            (None, Some(d)) => crate::i18n::fill("Range: 0 – frame {last}", &[("last", &d.saturating_sub(1).to_string())]),
+            (Some(s), Some(d)) => crate::i18n::fill(
+                "Range: Frame {first} – Frame {last}",
+                &[("first", &s.to_string()), ("last", &s.saturating_add(d.saturating_sub(1)).to_string())],
+            ),
         };
         ui.label(RichText::new(range_label).small().color(tokens.text_dim));
     });
@@ -865,6 +889,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
 fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut CraftJobSpec, tokens: &Tokens) {
     let source = source_container(spec);
     refresh_inventory(state, spec, source);
+    let job_id = spec.job_id.clone();
     let destinations = destination_options(source);
     let targets = &mut spec.targets;
     let target = match targets.first_mut() {
@@ -874,9 +899,9 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
 
     // Header: Format & Preset Selectors + Match Source Button
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Format:").strong());
+        ui.label(RichText::new(tl!("Format:")).strong());
         let current_c = target.container;
-        let combo_text = destinations.iter().find(|(c, _, _)| *c == current_c).map(|(_, name, _)| *name).unwrap_or("Custom");
+        let combo_text = destinations.iter().find(|(c, _, _)| *c == current_c).map(|(_, name, _)| *name).unwrap_or(tl!("Custom"));
         egui::ComboBox::from_id_salt("inspector_format_combo").selected_text(combo_text).width(140.0).show_ui(ui, |ui| {
             for (c, name, ext) in &destinations {
                 if ui.selectable_label(target.container == *c, *name).clicked() {
@@ -910,7 +935,7 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
 
         ui.add_space(8.0);
 
-        ui.label(RichText::new("Preset:").strong());
+        ui.label(RichText::new(tl!("Preset:")).strong());
         egui::ComboBox::from_id_salt("inspector_preset_combo").selected_text(&target.preset_name).width(190.0).show_ui(ui, |ui| {
             for preset_name in presets_for_container(target.container) {
                 if ui.selectable_label(target.preset_name == preset_name, preset_name).clicked() {
@@ -922,7 +947,7 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
         ui.add_space(8.0);
 
         // Match Source button
-        let match_btn = ui.button("Match Source").on_hover_text("Copy width, height, and frame rate directly from the source media");
+        let match_btn = ui.button(tl!("Match Source")).on_hover_text(tl!("Copy width, height, and frame rate directly from the source media"));
         if match_btn.clicked()
             && let Some(ref probe) = state.preview_probe
             && let Some(ref v) = probe.video
@@ -940,13 +965,20 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
 
     // Output File Destination Link
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Output Name:").strong());
+        ui.label(RichText::new(tl!("Output Name:")).strong());
         let file_name = target.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("output.mp4");
         let link = ui.link(RichText::new(file_name).color(tokens.accent_primary)).on_hover_text(target.output_path.display().to_string());
-        if link.clicked()
-            && let Some(new_path) = rfd::FileDialog::new().set_file_name(file_name).save_file()
-        {
-            target.output_path = new_path;
+        if link.clicked() {
+            let callback_job_id = job_id.clone();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::save().file_name(file_name), move |app, paths| {
+                if let Some(new_path) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.output_path = new_path;
+                }
+            });
         }
     });
 
@@ -959,7 +991,7 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
     ui.horizontal(|ui| {
         ui.add_enabled_ui(video_supported, |ui| {
             let mut v = target.export_video;
-            if ui.checkbox(&mut v, RichText::new("Export Video").strong()).changed() {
+            if ui.checkbox(&mut v, RichText::new(tl!("Export Video")).strong()).changed() {
                 target.export_video = v;
             }
         });
@@ -968,7 +1000,7 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
 
         ui.add_enabled_ui(audio_supported, |ui| {
             let mut a = target.export_audio;
-            if ui.checkbox(&mut a, RichText::new("Export Audio").strong()).changed() {
+            if ui.checkbox(&mut a, RichText::new(tl!("Export Audio")).strong()).changed() {
                 target.export_audio = a;
                 if target.export_audio && target.audio.is_none() {
                     let def = default_audio_codec_for_container(target.container);
@@ -1014,12 +1046,12 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
         InspectorTab::Video => render_video_tab(ui, target, state),
         InspectorTab::Composition => render_composition_tab(ui, &mut target.selection, &state.inventory),
         InspectorTab::Layout => render_layout_tab(ui, &mut target.selection, &state.inventory),
-        InspectorTab::Cad => render_layers_tab(ui, "CAD Layers", &mut target.selection, &state.inventory),
-        InspectorTab::Layers => render_layers_tab(ui, "Image Layers", &mut target.selection, &state.inventory),
+        InspectorTab::Cad => render_layers_tab(ui, tl!("CAD Layers"), &mut target.selection, &state.inventory),
+        InspectorTab::Layers => render_layers_tab(ui, tl!("Image Layers"), &mut target.selection, &state.inventory),
         InspectorTab::Audio => render_audio_tab(ui, target, state),
-        InspectorTab::Effects => render_effects_tab(ui, target),
-        InspectorTab::Captions => render_captions_tab(ui, target),
-        InspectorTab::Publish => render_publish_tab(ui, target, state),
+        InspectorTab::Effects => render_effects_tab(ui, target, &job_id),
+        InspectorTab::Captions => render_captions_tab(ui, target, &job_id),
+        InspectorTab::Publish => render_publish_tab(ui, target, state, &job_id),
         InspectorTab::Loudness => render_loudness_tab(ui, target),
         InspectorTab::Metadata => render_metadata_tab(ui, &mut spec.client_info, target),
     });
@@ -1042,16 +1074,22 @@ fn refresh_inventory(state: &mut InspectorState, spec: &CraftJobSpec, source: Op
 }
 
 fn render_composition_tab(ui: &mut Ui, selection: &mut SourceSelection, inventory: &SourceInventory) {
-    ui.heading("Sequence / Composition");
+    ui.heading(tl!("Sequence / Composition"));
     ui.add_space(4.0);
     if inventory.sequences.is_empty() {
-        ui.label("No sequences were found in this source.");
+        ui.label(tl!("No sequences were found in this source."));
         return;
     }
     if inventory.sequences.len() > 1 && selection.sequence.is_none() {
-        ui.colored_label(ui.visuals().warn_fg_color, "This project has several sequences; pick one or all are exported.");
+        ui.colored_label(ui.visuals().warn_fg_color, tl!("This project has several sequences; pick one or all are exported."));
     }
-    if ui.selectable_label(selection.sequence.is_none(), format!("All sequences ({})", inventory.sequences.len())).clicked() {
+    if ui
+        .selectable_label(
+            selection.sequence.is_none(),
+            crate::i18n::fill("All sequences ({count})", &[("count", &inventory.sequences.len().to_string())]),
+        )
+        .clicked()
+    {
         selection.sequence = None;
     }
     let chosen = selected_sequence_index(inventory, selection);
@@ -1065,25 +1103,25 @@ fn render_composition_tab(ui: &mut Ui, selection: &mut SourceSelection, inventor
 }
 
 fn render_layout_tab(ui: &mut Ui, selection: &mut SourceSelection, inventory: &SourceInventory) {
-    ui.heading("Page Range");
+    ui.heading(tl!("Page Range"));
     ui.add_space(4.0);
     let Some(total) = inventory.pages else {
-        ui.label("No pages were found in this source.");
+        ui.label(tl!("No pages were found in this source."));
         return;
     };
     let total32 = u32::try_from(total).unwrap_or(u32::MAX).max(1);
     let (mut first, mut last) = selection.pages.unwrap_or((1, total32));
     ui.horizontal(|ui| {
-        ui.label("From");
+        ui.label(tl!("From"));
         let a = ui.add(egui::DragValue::new(&mut first).range(1..=total32)).changed();
-        ui.label("to");
+        ui.label(tl!("to"));
         let b = ui.add(egui::DragValue::new(&mut last).range(1..=total32)).changed();
-        ui.label(format!("of {total}"));
+        ui.label(crate::i18n::fill("of {total}", &[("total", &total.to_string())]));
         if a || b {
             set_page_range(selection, total, first, last);
         }
     });
-    if ui.button("All pages").clicked() {
+    if ui.button(tl!("All pages")).clicked() {
         selection.pages = None;
     }
 }
@@ -1092,7 +1130,7 @@ fn render_layers_tab(ui: &mut Ui, title: &str, selection: &mut SourceSelection, 
     ui.heading(title);
     ui.add_space(4.0);
     if inventory.layers.is_empty() {
-        ui.label("No layers were found in this source.");
+        ui.label(tl!("No layers were found in this source."));
         return;
     }
     for name in &inventory.layers {
@@ -1101,7 +1139,7 @@ fn render_layers_tab(ui: &mut Ui, title: &str, selection: &mut SourceSelection, 
             set_layer_enabled(selection, &inventory.layers, name, on);
         }
     }
-    if ui.button("All layers").clicked() {
+    if ui.button(tl!("All layers")).clicked() {
         selection.layers = None;
     }
 }
@@ -1119,12 +1157,12 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
                 | ContainerType::Bmp
         )
     {
-        ui.heading("Still Image Settings");
+        ui.heading(tl!("Still Image Settings"));
         ui.add_space(4.0);
 
         let mut quality = target.image_quality.unwrap_or(90);
         ui.horizontal(|ui| {
-            ui.label("Image Quality (1-100):");
+            ui.label(tl!("Image Quality (1-100):"));
             if ui.add(egui::Slider::new(&mut quality, 1..=100)).changed() {
                 target.image_quality = Some(quality);
             }
@@ -1133,7 +1171,7 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
         ui.separator();
     }
 
-    ui.heading("Basic Video Settings");
+    ui.heading(tl!("Basic Video Settings"));
     ui.add_space(4.0);
 
     // Frame Dimensions & Aspect Lock
@@ -1141,7 +1179,7 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     let mut h = target.custom_height.unwrap_or(1080);
 
     ui.horizontal(|ui| {
-        ui.label("Frame Width:");
+        ui.label(tl!("Frame Width:"));
         if ui.add(egui::DragValue::new(&mut w).range(16..=7680).speed(2)).changed() {
             target.custom_width = Some(w);
             if state.aspect_ratio_locked {
@@ -1151,7 +1189,7 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
         }
 
         ui.add_space(8.0);
-        ui.label("Height:");
+        ui.label(tl!("Height:"));
         if ui.add(egui::DragValue::new(&mut h).range(16..=4320).speed(2)).changed() {
             target.custom_height = Some(h);
             if state.aspect_ratio_locked {
@@ -1161,21 +1199,21 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
         }
 
         ui.add_space(8.0);
-        ui.checkbox(&mut state.aspect_ratio_locked, "Lock Aspect Ratio (16:9)");
+        ui.checkbox(&mut state.aspect_ratio_locked, tl!("Lock Aspect Ratio (16:9)"));
     });
 
     // Resolution Presets Shortcut
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Presets:").small().color(egui::Color32::GRAY));
-        if ui.small_button("4K UHD (3840x2160)").clicked() {
+        ui.label(RichText::new(tl!("Presets:")).small().color(egui::Color32::GRAY));
+        if ui.small_button(tl!("4K UHD (3840x2160)")).clicked() {
             target.custom_width = Some(3840);
             target.custom_height = Some(2160);
         }
-        if ui.small_button("1080p FHD (1920x1080)").clicked() {
+        if ui.small_button(tl!("1080p FHD (1920x1080)")).clicked() {
             target.custom_width = Some(1920);
             target.custom_height = Some(1080);
         }
-        if ui.small_button("720p HD (1280x720)").clicked() {
+        if ui.small_button(tl!("720p HD (1280x720)")).clicked() {
             target.custom_width = Some(1280);
             target.custom_height = Some(720);
         }
@@ -1186,18 +1224,18 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     // Frame Rate
     let current_fps = target.custom_frame_rate.map(|r| r.as_f64()).unwrap_or(29.97);
     ui.horizontal(|ui| {
-        ui.label("Frame Rate (fps):");
+        ui.label(tl!("Frame Rate (fps):"));
         egui::ComboBox::from_id_salt("inspector_fps_combo").selected_text(format!("{current_fps:.2} fps")).show_ui(ui, |ui| {
-            if ui.selectable_label((current_fps - 23.976).abs() < 0.01, "23.976 fps (Film)").clicked() {
+            if ui.selectable_label((current_fps - 23.976).abs() < 0.01, tl!("23.976 fps (Film)")).clicked() {
                 target.custom_frame_rate = Rational64::new(24000, 1001).ok();
             }
-            if ui.selectable_label((current_fps - 24.0).abs() < 0.01, "24.0 fps (Cinema)").clicked() {
+            if ui.selectable_label((current_fps - 24.0).abs() < 0.01, tl!("24.0 fps (Cinema)")).clicked() {
                 target.custom_frame_rate = Rational64::new(24, 1).ok();
             }
-            if ui.selectable_label((current_fps - 25.0).abs() < 0.01, "25.0 fps (PAL/Broadcast)").clicked() {
+            if ui.selectable_label((current_fps - 25.0).abs() < 0.01, tl!("25.0 fps (PAL/Broadcast)")).clicked() {
                 target.custom_frame_rate = Rational64::new(25, 1).ok();
             }
-            if ui.selectable_label((current_fps - 29.97).abs() < 0.01, "29.97 fps (NTSC)").clicked() {
+            if ui.selectable_label((current_fps - 29.97).abs() < 0.01, tl!("29.97 fps (NTSC)")).clicked() {
                 target.custom_frame_rate = Rational64::new(30000, 1001).ok();
             }
             if ui.selectable_label((current_fps - 30.0).abs() < 0.01, "30.0 fps").clicked() {
@@ -1213,123 +1251,123 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     });
 
     ui.horizontal(|ui| {
-        ui.label("Rotation:");
+        ui.label(tl!("Rotation:"));
         egui::ComboBox::from_id_salt("inspector_rotation_combo")
             .selected_text(match target.transform.rotation {
                 Rotation::None => "0°",
-                Rotation::Cw90 => "90° clockwise",
+                Rotation::Cw90 => tl!("90° clockwise"),
                 Rotation::Cw180 => "180°",
-                Rotation::Cw270 => "270° clockwise",
+                Rotation::Cw270 => tl!("270° clockwise"),
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut target.transform.rotation, Rotation::None, "0°");
-                ui.selectable_value(&mut target.transform.rotation, Rotation::Cw90, "90° clockwise");
+                ui.selectable_value(&mut target.transform.rotation, Rotation::Cw90, tl!("90° clockwise"));
                 ui.selectable_value(&mut target.transform.rotation, Rotation::Cw180, "180°");
-                ui.selectable_value(&mut target.transform.rotation, Rotation::Cw270, "270° clockwise");
+                ui.selectable_value(&mut target.transform.rotation, Rotation::Cw270, tl!("270° clockwise"));
             });
     });
 
     ui.horizontal(|ui| {
-        ui.label("Flip:");
+        ui.label(tl!("Flip:"));
         egui::ComboBox::from_id_salt("inspector_flip_combo")
             .selected_text(match target.transform.flip {
-                FlipMode::None => "None",
-                FlipMode::Horizontal => "Horizontal (mirror)",
-                FlipMode::Vertical => "Vertical",
-                FlipMode::Both => "Both (H + V)",
+                FlipMode::None => tl!("None"),
+                FlipMode::Horizontal => tl!("Horizontal (mirror)"),
+                FlipMode::Vertical => tl!("Vertical"),
+                FlipMode::Both => tl!("Both (H + V)"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut target.transform.flip, FlipMode::None, "None");
-                ui.selectable_value(&mut target.transform.flip, FlipMode::Horizontal, "Horizontal (mirror)");
-                ui.selectable_value(&mut target.transform.flip, FlipMode::Vertical, "Vertical");
-                ui.selectable_value(&mut target.transform.flip, FlipMode::Both, "Both (H + V)");
+                ui.selectable_value(&mut target.transform.flip, FlipMode::None, tl!("None"));
+                ui.selectable_value(&mut target.transform.flip, FlipMode::Horizontal, tl!("Horizontal (mirror)"));
+                ui.selectable_value(&mut target.transform.flip, FlipMode::Vertical, tl!("Vertical"));
+                ui.selectable_value(&mut target.transform.flip, FlipMode::Both, tl!("Both (H + V)"));
             });
     });
 
     ui.horizontal(|ui| {
-        ui.label("Deinterlace:");
+        ui.label(tl!("Deinterlace:"));
         egui::ComboBox::from_id_salt("inspector_deinterlace_combo")
             .selected_text(match target.transform.deinterlace {
-                DeinterlaceMode::None => "Off (progressive)",
-                DeinterlaceMode::TopFieldFirst => "Upper Field First",
-                DeinterlaceMode::BottomFieldFirst => "Lower Field First",
-                DeinterlaceMode::Bob => "Bob (duplicate)",
+                DeinterlaceMode::None => tl!("Off (progressive)"),
+                DeinterlaceMode::TopFieldFirst => tl!("Upper Field First"),
+                DeinterlaceMode::BottomFieldFirst => tl!("Lower Field First"),
+                DeinterlaceMode::Bob => tl!("Bob (duplicate)"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::None, "Off (progressive)");
-                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::TopFieldFirst, "Upper Field First");
-                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::BottomFieldFirst, "Lower Field First");
-                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::Bob, "Bob (duplicate)");
+                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::None, tl!("Off (progressive)"));
+                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::TopFieldFirst, tl!("Upper Field First"));
+                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::BottomFieldFirst, tl!("Lower Field First"));
+                ui.selectable_value(&mut target.transform.deinterlace, DeinterlaceMode::Bob, tl!("Bob (duplicate)"));
             });
     });
 
     ui.horizontal(|ui| {
-        ui.label("Scale mode:");
+        ui.label(tl!("Scale mode:"));
         egui::ComboBox::from_id_salt("inspector_scale_mode_combo")
             .selected_text(match target.transform.scale_mode {
-                ScaleMode::Fit => "Fit (letterbox)",
-                ScaleMode::Fill => "Fill (crop)",
-                ScaleMode::Stretch => "Stretch",
-                ScaleMode::Center => "Center (1:1)",
+                ScaleMode::Fit => tl!("Fit (letterbox)"),
+                ScaleMode::Fill => tl!("Fill (crop)"),
+                ScaleMode::Stretch => tl!("Stretch"),
+                ScaleMode::Center => tl!("Center (1:1)"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Fit, "Fit (letterbox)");
-                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Fill, "Fill (crop)");
-                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Stretch, "Stretch");
-                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Center, "Center (1:1)");
+                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Fit, tl!("Fit (letterbox)"));
+                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Fill, tl!("Fill (crop)"));
+                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Stretch, tl!("Stretch"));
+                ui.selectable_value(&mut target.transform.scale_mode, ScaleMode::Center, tl!("Center (1:1)"));
             });
     });
 
     ui.horizontal(|ui| {
-        ui.label("Scale filter:");
+        ui.label(tl!("Scale filter:"));
         egui::ComboBox::from_id_salt("inspector_scaling_filter_combo")
             .selected_text(match target.transform.scaling_filter {
-                ScalingFilter::Bilinear => "Bilinear",
-                ScalingFilter::Bicubic => "Bicubic (Catmull-Rom)",
-                ScalingFilter::Lanczos3 => "Lanczos 3",
+                ScalingFilter::Bilinear => tl!("Bilinear"),
+                ScalingFilter::Bicubic => tl!("Bicubic (Catmull-Rom)"),
+                ScalingFilter::Lanczos3 => tl!("Lanczos 3"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut target.transform.scaling_filter, ScalingFilter::Bilinear, "Bilinear");
-                ui.selectable_value(&mut target.transform.scaling_filter, ScalingFilter::Bicubic, "Bicubic (Catmull-Rom)");
-                ui.selectable_value(&mut target.transform.scaling_filter, ScalingFilter::Lanczos3, "Lanczos 3");
+                ui.selectable_value(&mut target.transform.scaling_filter, ScalingFilter::Bilinear, tl!("Bilinear"));
+                ui.selectable_value(&mut target.transform.scaling_filter, ScalingFilter::Bicubic, tl!("Bicubic (Catmull-Rom)"));
+                ui.selectable_value(&mut target.transform.scaling_filter, ScalingFilter::Lanczos3, tl!("Lanczos 3"));
             });
     });
 
     ui.horizontal(|ui| {
-        ui.label("Frame-rate conversion:");
+        ui.label(tl!("Frame-rate conversion:"));
         egui::ComboBox::from_id_salt("inspector_frame_rate_mode_combo")
             .selected_text(match target.transform.frame_rate_mode {
-                FrameRateMode::Nearest => "Nearest frame",
-                FrameRateMode::Blend => "Blend frames",
+                FrameRateMode::Nearest => tl!("Nearest frame"),
+                FrameRateMode::Blend => tl!("Blend frames"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut target.transform.frame_rate_mode, FrameRateMode::Nearest, "Nearest frame");
-                ui.selectable_value(&mut target.transform.frame_rate_mode, FrameRateMode::Blend, "Blend frames");
+                ui.selectable_value(&mut target.transform.frame_rate_mode, FrameRateMode::Nearest, tl!("Nearest frame"));
+                ui.selectable_value(&mut target.transform.frame_rate_mode, FrameRateMode::Blend, tl!("Blend frames"));
             });
     });
 
     ui.add_space(6.0);
     let mut crop_cfg = target.crop.unwrap_or_default();
     let mut crop_enabled = crop_cfg.enabled;
-    if ui.checkbox(&mut crop_enabled, "Source Cropping").changed() {
+    if ui.checkbox(&mut crop_enabled, tl!("Source Cropping")).changed() {
         crop_cfg.enabled = crop_enabled;
         target.crop = Some(crop_cfg);
     }
     if crop_enabled {
         ui.horizontal(|ui| {
-            ui.label("Left:");
+            ui.label(tl!("Left:"));
             if ui.add(egui::DragValue::new(&mut crop_cfg.left).range(0..=3840).speed(1)).changed() {
                 target.crop = Some(crop_cfg);
             }
-            ui.label("Top:");
+            ui.label(tl!("Top:"));
             if ui.add(egui::DragValue::new(&mut crop_cfg.top).range(0..=2160).speed(1)).changed() {
                 target.crop = Some(crop_cfg);
             }
-            ui.label("Right:");
+            ui.label(tl!("Right:"));
             if ui.add(egui::DragValue::new(&mut crop_cfg.right).range(0..=3840).speed(1)).changed() {
                 target.crop = Some(crop_cfg);
             }
-            ui.label("Bottom:");
+            ui.label(tl!("Bottom:"));
             if ui.add(egui::DragValue::new(&mut crop_cfg.bottom).range(0..=2160).speed(1)).changed() {
                 target.crop = Some(crop_cfg);
             }
@@ -1340,30 +1378,38 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     ui.separator();
 
     // Bitrate Settings (CBR, VBR 1-Pass, VBR 2-Pass, Constant Quality)
-    ui.heading("Bitrate Settings");
+    ui.heading(tl!("Bitrate Settings"));
     ui.add_space(4.0);
 
     ui.horizontal(|ui| {
-        ui.label("Bitrate Encoding:");
-        egui::ComboBox::from_id_salt("inspector_bitrate_mode_combo").selected_text(&state.video_bitrate_mode).show_ui(ui, |ui| {
-            if ui.selectable_value(&mut state.video_bitrate_mode, "VBR 1-Pass".into(), "VBR, 1 Pass").clicked() {
-                target.video.rate_mode = encodercraft_core::RateMode::Vbr;
-            }
-            if ui.selectable_value(&mut state.video_bitrate_mode, "VBR 2-Pass".into(), "VBR, 2 Pass").clicked() {
-                target.video.rate_mode = encodercraft_core::RateMode::Vbr;
-            }
-            if ui.selectable_value(&mut state.video_bitrate_mode, "CBR".into(), "CBR (Constant Bitrate)").clicked() {
-                target.video.rate_mode = encodercraft_core::RateMode::Cbr;
-            }
-            if ui.selectable_value(&mut state.video_bitrate_mode, "Constant Quality".into(), "Constant Quality").clicked() {
-                target.video.rate_mode = encodercraft_core::RateMode::ConstantQuality;
-            }
-        });
+        ui.label(tl!("Bitrate Encoding:"));
+        egui::ComboBox::from_id_salt("inspector_bitrate_mode_combo")
+            .selected_text(match state.video_bitrate_mode.as_str() {
+                "VBR 1-Pass" => tl!("VBR, 1 Pass"),
+                "VBR 2-Pass" => tl!("VBR, 2 Pass"),
+                "CBR" => tl!("CBR (Constant Bitrate)"),
+                "Constant Quality" => tl!("Constant Quality"),
+                other => tl!(other),
+            })
+            .show_ui(ui, |ui| {
+                if ui.selectable_value(&mut state.video_bitrate_mode, "VBR 1-Pass".into(), tl!("VBR, 1 Pass")).clicked() {
+                    target.video.rate_mode = encodercraft_core::RateMode::Vbr;
+                }
+                if ui.selectable_value(&mut state.video_bitrate_mode, "VBR 2-Pass".into(), tl!("VBR, 2 Pass")).clicked() {
+                    target.video.rate_mode = encodercraft_core::RateMode::Vbr;
+                }
+                if ui.selectable_value(&mut state.video_bitrate_mode, "CBR".into(), tl!("CBR (Constant Bitrate)")).clicked() {
+                    target.video.rate_mode = encodercraft_core::RateMode::Cbr;
+                }
+                if ui.selectable_value(&mut state.video_bitrate_mode, "Constant Quality".into(), tl!("Constant Quality")).clicked() {
+                    target.video.rate_mode = encodercraft_core::RateMode::ConstantQuality;
+                }
+            });
     });
 
     let mut bitrate_kbps = target.target_bitrate_kbps.unwrap_or(12000);
     ui.horizontal(|ui| {
-        ui.label("Target Bitrate [Mbps]:");
+        ui.label(tl!("Target Bitrate [Mbps]:"));
         let mut mbps = bitrate_kbps as f32 / 1000.0;
         if ui.add(egui::Slider::new(&mut mbps, 0.5..=150.0).step_by(0.5)).changed() {
             bitrate_kbps = (mbps * 1000.0).round() as u32;
@@ -1375,14 +1421,14 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     ui.separator();
 
     // Advanced Video Settings
-    ui.heading("Advanced Video Settings");
+    ui.heading(tl!("Advanced Video Settings"));
     ui.add_space(4.0);
 
     // Keyframe Distance (GOP)
     let mut gop = target.video.keyframe_interval.unwrap_or(24);
     ui.horizontal(|ui| {
-        ui.label("Keyframe Distance (GOP):");
-        if ui.add(egui::DragValue::new(&mut gop).range(1..=300).suffix(" frames")).changed() {
+        ui.label(tl!("Keyframe Distance (GOP):"));
+        if ui.add(egui::DragValue::new(&mut gop).range(1..=300).suffix(format!(" {}", tl!("frames")))).changed() {
             target.video.keyframe_interval = Some(gop);
         }
     });
@@ -1390,7 +1436,7 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     // B-Frames
     let mut bframes = target.video.bframes.unwrap_or(3);
     ui.horizontal(|ui| {
-        ui.label("Consecutive B-Frames:");
+        ui.label(tl!("Consecutive B-Frames:"));
         if ui.add(egui::DragValue::new(&mut bframes).range(0..=16)).changed() {
             target.video.bframes = Some(bframes);
         }
@@ -1399,7 +1445,7 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     // Codec Profile
     let current_profile = target.video.profile.clone().unwrap_or_else(|| "high".to_string());
     ui.horizontal(|ui| {
-        ui.label("Profile:");
+        ui.label(tl!("Profile:"));
         egui::ComboBox::from_id_salt("inspector_video_profile_combo").selected_text(&current_profile).show_ui(ui, |ui| {
             for (prof_id, prof_label) in [
                 ("baseline", "Baseline"),
@@ -1421,46 +1467,46 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     // Pixel Format / Color Depth
     let current_pf = target.video.pixel_format.unwrap_or(encodercraft_color::PixelFormat::Yuv420p);
     ui.horizontal(|ui| {
-        ui.label("Pixel Format & Depth:");
+        ui.label(tl!("Pixel Format & Depth:"));
         egui::ComboBox::from_id_salt("inspector_pixel_format_combo")
             .selected_text(match current_pf {
-                encodercraft_color::PixelFormat::Yuv420p => "Planar YUV 4:2:0 (8-bit Standard)",
-                encodercraft_color::PixelFormat::Yuv422p => "Planar YUV 4:2:2 (8-bit Broadcast)",
-                encodercraft_color::PixelFormat::Yuv420p10 => "Planar YUV 4:2:0 10-bit (HDR10/HEVC Main 10)",
-                encodercraft_color::PixelFormat::Yuv422p10 => "Planar YUV 4:2:2 10-bit (ProRes 422/Broadcast)",
-                encodercraft_color::PixelFormat::Yuv444p12 => "Planar YUV 4:4:4 12-bit (ProRes 4444 Master)",
-                encodercraft_color::PixelFormat::Rgba8 => "8-bit RGBA",
-                encodercraft_color::PixelFormat::Rgb8 => "8-bit RGB",
-                encodercraft_color::PixelFormat::Rgba16 => "16-bit RGBA",
-                encodercraft_color::PixelFormat::RgbaF32 => "32-bit Float RGBA (HDR)",
-                _ => "Auto (Default)",
+                encodercraft_color::PixelFormat::Yuv420p => tl!("Planar YUV 4:2:0 (8-bit Standard)"),
+                encodercraft_color::PixelFormat::Yuv422p => tl!("Planar YUV 4:2:2 (8-bit Broadcast)"),
+                encodercraft_color::PixelFormat::Yuv420p10 => tl!("Planar YUV 4:2:0 10-bit (HDR10/HEVC Main 10)"),
+                encodercraft_color::PixelFormat::Yuv422p10 => tl!("Planar YUV 4:2:2 10-bit (ProRes 422/Broadcast)"),
+                encodercraft_color::PixelFormat::Yuv444p12 => tl!("Planar YUV 4:4:4 12-bit (ProRes 4444 Master)"),
+                encodercraft_color::PixelFormat::Rgba8 => tl!("8-bit RGBA"),
+                encodercraft_color::PixelFormat::Rgb8 => tl!("8-bit RGB"),
+                encodercraft_color::PixelFormat::Rgba16 => tl!("16-bit RGBA"),
+                encodercraft_color::PixelFormat::RgbaF32 => tl!("32-bit Float RGBA (HDR)"),
+                _ => tl!("Auto (Default)"),
             })
             .show_ui(ui, |ui| {
-                if ui.selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv420p, "Planar YUV 4:2:0 (8-bit Standard)").clicked() {
+                if ui.selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv420p, tl!("Planar YUV 4:2:0 (8-bit Standard)")).clicked() {
                     target.video.pixel_format = Some(encodercraft_color::PixelFormat::Yuv420p);
                 }
-                if ui.selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv422p, "Planar YUV 4:2:2 (8-bit Broadcast)").clicked() {
+                if ui.selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv422p, tl!("Planar YUV 4:2:2 (8-bit Broadcast)")).clicked() {
                     target.video.pixel_format = Some(encodercraft_color::PixelFormat::Yuv422p);
                 }
                 if ui
-                    .selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv420p10, "Planar YUV 4:2:0 10-bit (HDR10/HEVC Main 10)")
+                    .selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv420p10, tl!("Planar YUV 4:2:0 10-bit (HDR10/HEVC Main 10)"))
                     .clicked()
                 {
                     target.video.pixel_format = Some(encodercraft_color::PixelFormat::Yuv420p10);
                 }
                 if ui
-                    .selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv422p10, "Planar YUV 4:2:2 10-bit (ProRes 422/Broadcast)")
+                    .selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv422p10, tl!("Planar YUV 4:2:2 10-bit (ProRes 422/Broadcast)"))
                     .clicked()
                 {
                     target.video.pixel_format = Some(encodercraft_color::PixelFormat::Yuv422p10);
                 }
                 if ui
-                    .selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv444p12, "Planar YUV 4:4:4 12-bit (ProRes 4444 Master)")
+                    .selectable_label(current_pf == encodercraft_color::PixelFormat::Yuv444p12, tl!("Planar YUV 4:4:4 12-bit (ProRes 4444 Master)"))
                     .clicked()
                 {
                     target.video.pixel_format = Some(encodercraft_color::PixelFormat::Yuv444p12);
                 }
-                if ui.selectable_label(current_pf == encodercraft_color::PixelFormat::Rgba8, "8-bit RGBA").clicked() {
+                if ui.selectable_label(current_pf == encodercraft_color::PixelFormat::Rgba8, tl!("8-bit RGBA")).clicked() {
                     target.video.pixel_format = Some(encodercraft_color::PixelFormat::Rgba8);
                 }
             });
@@ -1470,11 +1516,11 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     ui.separator();
 
     // Hardware Acceleration & Rendering options
-    ui.checkbox(&mut target.hardware_acceleration, "Hardware Acceleration (VideoToolbox / NVENC / VA-API)");
+    ui.checkbox(&mut target.hardware_acceleration, tl!("Hardware Acceleration (VideoToolbox / NVENC / VA-API)"));
 }
 
 fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState) {
-    ui.heading("Audio Format & Channels");
+    ui.heading(tl!("Audio Format & Channels"));
     ui.add_space(4.0);
 
     let mut audio_settings = target.audio.clone().unwrap_or_else(|| {
@@ -1504,11 +1550,11 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
         available_codecs.iter().find(|(id, _)| *id == current_codec_id.as_str()).map(|(_, l)| *l).unwrap_or(current_codec_id.as_str());
 
     ui.horizontal(|ui| {
-        ui.label("Audio Codec:");
-        egui::ComboBox::from_id_salt("inspector_audio_codec_combo").selected_text(current_codec_label).show_ui(ui, |ui| {
+        ui.label(tl!("Audio Codec:"));
+        egui::ComboBox::from_id_salt("inspector_audio_codec_combo").selected_text(tl!(current_codec_label)).show_ui(ui, |ui| {
             for (id, label) in available_codecs {
                 let is_selected = current_codec_id.as_str() == *id;
-                if ui.selectable_label(is_selected, *label).clicked() {
+                if ui.selectable_label(is_selected, tl!(label)).clicked() {
                     audio_settings.codec = Some((*id).to_string());
                     if *id == "pcm_s16le" || *id == "pcm_s16be" {
                         audio_settings.bit_depth = Some(16);
@@ -1524,33 +1570,33 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
 
     let current_sr = audio_settings.sample_rate.unwrap_or(48000);
     ui.horizontal(|ui| {
-        ui.label("Sample Rate:");
+        ui.label(tl!("Sample Rate:"));
         egui::ComboBox::from_id_salt("inspector_audio_sr")
             .selected_text(match current_sr {
-                44100 => "44,100 Hz (CD Standard)",
-                48000 => "48,000 Hz (Video Broadcast Standard)",
-                88200 => "88,200 Hz",
-                96000 => "96,000 Hz (Hi-Res Audio)",
-                192000 => "192,000 Hz (Studio Master)",
-                _ => "48,000 Hz",
+                44100 => tl!("44,100 Hz (CD Standard)"),
+                48000 => tl!("48,000 Hz (Video Broadcast Standard)"),
+                88200 => tl!("88,200 Hz"),
+                96000 => tl!("96,000 Hz (Hi-Res Audio)"),
+                192000 => tl!("192,000 Hz (Studio Master)"),
+                _ => tl!("48,000 Hz"),
             })
             .show_ui(ui, |ui| {
-                if ui.selectable_label(current_sr == 44100, "44,100 Hz (CD Standard)").clicked() {
+                if ui.selectable_label(current_sr == 44100, tl!("44,100 Hz (CD Standard)")).clicked() {
                     audio_settings.sample_rate = Some(44100);
                     state.audio_sample_rate_idx = 0;
                 }
-                if ui.selectable_label(current_sr == 48000, "48,000 Hz (Video Broadcast Standard)").clicked() {
+                if ui.selectable_label(current_sr == 48000, tl!("48,000 Hz (Video Broadcast Standard)")).clicked() {
                     audio_settings.sample_rate = Some(48000);
                     state.audio_sample_rate_idx = 1;
                 }
-                if ui.selectable_label(current_sr == 88200, "88,200 Hz").clicked() {
+                if ui.selectable_label(current_sr == 88200, tl!("88,200 Hz")).clicked() {
                     audio_settings.sample_rate = Some(88200);
                 }
-                if ui.selectable_label(current_sr == 96000, "96,000 Hz (Hi-Res Audio)").clicked() {
+                if ui.selectable_label(current_sr == 96000, tl!("96,000 Hz (Hi-Res Audio)")).clicked() {
                     audio_settings.sample_rate = Some(96000);
                     state.audio_sample_rate_idx = 2;
                 }
-                if ui.selectable_label(current_sr == 192000, "192,000 Hz (Studio Master)").clicked() {
+                if ui.selectable_label(current_sr == 192000, tl!("192,000 Hz (Studio Master)")).clicked() {
                     audio_settings.sample_rate = Some(192000);
                 }
             });
@@ -1558,28 +1604,28 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
 
     let current_layout = audio_settings.layout.unwrap_or(ChannelLayout::Stereo);
     ui.horizontal(|ui| {
-        ui.label("Channels:");
+        ui.label(tl!("Channels:"));
         egui::ComboBox::from_id_salt("inspector_audio_ch")
             .selected_text(match current_layout {
-                ChannelLayout::Mono => "Mono (1.0)",
-                ChannelLayout::Surround51 => "5.1 Surround",
-                ChannelLayout::Surround71 => "8 Channels (7.1 / Broadcast)",
-                _ => "Stereo (2.0)",
+                ChannelLayout::Mono => tl!("Mono (1.0)"),
+                ChannelLayout::Surround51 => tl!("5.1 Surround"),
+                ChannelLayout::Surround71 => tl!("8 Channels (7.1 / Broadcast)"),
+                _ => tl!("Stereo (2.0)"),
             })
             .show_ui(ui, |ui| {
-                if ui.selectable_label(current_layout == ChannelLayout::Mono, "Mono (1.0)").clicked() {
+                if ui.selectable_label(current_layout == ChannelLayout::Mono, tl!("Mono (1.0)")).clicked() {
                     audio_settings.layout = Some(ChannelLayout::Mono);
                     state.audio_channels_idx = 0;
                 }
-                if ui.selectable_label(current_layout == ChannelLayout::Stereo, "Stereo (2.0)").clicked() {
+                if ui.selectable_label(current_layout == ChannelLayout::Stereo, tl!("Stereo (2.0)")).clicked() {
                     audio_settings.layout = Some(ChannelLayout::Stereo);
                     state.audio_channels_idx = 1;
                 }
-                if ui.selectable_label(current_layout == ChannelLayout::Surround51, "5.1 Surround").clicked() {
+                if ui.selectable_label(current_layout == ChannelLayout::Surround51, tl!("5.1 Surround")).clicked() {
                     audio_settings.layout = Some(ChannelLayout::Surround51);
                     state.audio_channels_idx = 2;
                 }
-                if ui.selectable_label(current_layout == ChannelLayout::Surround71, "8 Channels (7.1 Surround / Broadcast 8-Track)").clicked() {
+                if ui.selectable_label(current_layout == ChannelLayout::Surround71, tl!("8 Channels (7.1 Surround / Broadcast 8-Track)")).clicked() {
                     audio_settings.layout = Some(ChannelLayout::Surround71);
                     state.audio_channels_idx = 3;
                 }
@@ -1590,7 +1636,7 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     if is_lossy {
         let kbps = audio_settings.bitrate_kbps.unwrap_or(320);
         ui.horizontal(|ui| {
-            ui.label("Bitrate [kbps]:");
+            ui.label(tl!("Bitrate [kbps]:"));
             egui::ComboBox::from_id_salt("inspector_audio_bitrate_combo").selected_text(format!("{kbps} kbps")).show_ui(ui, |ui| {
                 for rate in [64, 96, 128, 160, 192, 256, 320, 384, 448, 512] {
                     if ui.selectable_label(kbps == rate, format!("{rate} kbps")).clicked() {
@@ -1606,15 +1652,15 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     if is_pcm_or_lossless {
         let current_depth = audio_settings.bit_depth.unwrap_or(24);
         ui.horizontal(|ui| {
-            ui.label("Sample Size / Bit Depth:");
+            ui.label(tl!("Sample Size / Bit Depth:"));
             egui::ComboBox::from_id_salt("inspector_audio_depth_combo")
                 .selected_text(match current_depth {
-                    16 => "16-bit Integer",
-                    32 => "32-bit Float",
-                    _ => "24-bit Integer (Broadcast/Studio)",
+                    16 => tl!("16-bit Integer"),
+                    32 => tl!("32-bit Float"),
+                    _ => tl!("24-bit Integer (Broadcast/Studio)"),
                 })
                 .show_ui(ui, |ui| {
-                    if ui.selectable_label(current_depth == 16, "16-bit Integer (CD Standard)").clicked() {
+                    if ui.selectable_label(current_depth == 16, tl!("16-bit Integer (CD Standard)")).clicked() {
                         audio_settings.bit_depth = Some(16);
                         if target.container == ContainerType::Wave {
                             audio_settings.codec = Some("pcm_s16le".to_string());
@@ -1622,7 +1668,7 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
                             audio_settings.codec = Some("pcm_s16be".to_string());
                         }
                     }
-                    if ui.selectable_label(current_depth == 24, "24-bit Integer (Studio Master)").clicked() {
+                    if ui.selectable_label(current_depth == 24, tl!("24-bit Integer (Studio Master)")).clicked() {
                         audio_settings.bit_depth = Some(24);
                         if target.container == ContainerType::Wave {
                             audio_settings.codec = Some("pcm_s24le".to_string());
@@ -1630,7 +1676,7 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
                             audio_settings.codec = Some("pcm_s24be".to_string());
                         }
                     }
-                    if ui.selectable_label(current_depth == 32, "32-bit Floating Point").clicked() {
+                    if ui.selectable_label(current_depth == 32, tl!("32-bit Floating Point")).clicked() {
                         audio_settings.bit_depth = Some(32);
                         if target.container == ContainerType::Wave {
                             audio_settings.codec = Some("pcm_f32le".to_string());
@@ -1647,32 +1693,33 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
         ContainerType::Wave => {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("WAV/BWF Format Options:").small().color(egui::Color32::GRAY));
+                ui.label(RichText::new(tl!("WAV/BWF Format Options:")).small().color(egui::Color32::GRAY));
                 let mut bext = true;
                 let mut rf64 = true;
-                ui.checkbox(&mut bext, "Broadcast Wave Format (BEXT chunk)").on_hover_text("Includes standard SMPTE timecode & originator metadata");
-                ui.checkbox(&mut rf64, "RF64 Large File Support (>4GB)");
+                ui.checkbox(&mut bext, tl!("Broadcast Wave Format (BEXT chunk)"))
+                    .on_hover_text(tl!("Includes standard SMPTE timecode & originator metadata"));
+                ui.checkbox(&mut rf64, tl!("RF64 Large File Support (>4GB)"));
             });
         }
         ContainerType::Flac => {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label("FLAC Compression Level:");
-                ui.label("8 (Maximum Compression)");
+                ui.label(tl!("FLAC Compression Level:"));
+                ui.label(tl!("8 (Maximum Compression)"));
             });
         }
         ContainerType::Mp3 => {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label("Stereo Mode:");
-                ui.label("Joint Stereo (Standard)");
+                ui.label(tl!("Stereo Mode:"));
+                ui.label(tl!("Joint Stereo (Standard)"));
             });
         }
         ContainerType::Opus => {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label("Opus Application:");
-                ui.label("Audio (Full Fidelity Broadcast)");
+                ui.label(tl!("Opus Application:"));
+                ui.label(tl!("Audio (Full Fidelity Broadcast)"));
             });
         }
         _ => {}
@@ -1683,28 +1730,32 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
 
     let mut current_stems = target.audio_stems.unwrap_or(encodercraft_core::AudioStemMode::None);
     ui.horizontal(|ui| {
-        ui.label("Multichannel Audio Stems:");
+        ui.label(tl!("Multichannel Audio Stems:"));
         egui::ComboBox::from_id_salt("audio_stems_combo")
             .selected_text(match current_stems {
-                encodercraft_core::AudioStemMode::None => "None (Master Mix Only)",
-                encodercraft_core::AudioStemMode::DiscreteMono => "Discrete Mono Channels (_Stem_L, _Stem_R.wav)",
-                encodercraft_core::AudioStemMode::StereoPairs => "Stereo Channel Pairs (_Stems_Ch1-2.wav)",
+                encodercraft_core::AudioStemMode::None => tl!("None (Master Mix Only)"),
+                encodercraft_core::AudioStemMode::DiscreteMono => tl!("Discrete Mono Channels (_Stem_L, _Stem_R.wav)"),
+                encodercraft_core::AudioStemMode::StereoPairs => tl!("Stereo Channel Pairs (_Stems_Ch1-2.wav)"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut current_stems, encodercraft_core::AudioStemMode::None, "None (Master Mix Only)");
+                ui.selectable_value(&mut current_stems, encodercraft_core::AudioStemMode::None, tl!("None (Master Mix Only)"));
                 ui.selectable_value(
                     &mut current_stems,
                     encodercraft_core::AudioStemMode::DiscreteMono,
-                    "Discrete Mono Channels (_Stem_L, _Stem_R.wav)",
+                    tl!("Discrete Mono Channels (_Stem_L, _Stem_R.wav)"),
                 );
-                ui.selectable_value(&mut current_stems, encodercraft_core::AudioStemMode::StereoPairs, "Stereo Channel Pairs (_Stems_Ch1-2.wav)");
+                ui.selectable_value(
+                    &mut current_stems,
+                    encodercraft_core::AudioStemMode::StereoPairs,
+                    tl!("Stereo Channel Pairs (_Stems_Ch1-2.wav)"),
+                );
             });
     });
     target.audio_stems = if current_stems == encodercraft_core::AudioStemMode::None { None } else { Some(current_stems) };
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label("Lip-Sync / Audio Delay:");
+        ui.label(tl!("Lip-Sync / Audio Delay:"));
         let mut delay = audio_settings.delay_ms;
         let drag = ui.add(egui::DragValue::new(&mut delay).suffix(" ms").speed(1.0).range(-5000..=5000));
         if drag.changed() {
@@ -1727,7 +1778,7 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     let mut mapping = target.audio_mapping.clone().unwrap_or_else(|| encodercraft_core::AudioChannelMapping::new_pass_through(default_ch_count));
 
     let mut custom_matrix_enabled = target.audio_mapping.is_some();
-    if ui.checkbox(&mut custom_matrix_enabled, "Multichannel Matrix Routing Grid").changed() {
+    if ui.checkbox(&mut custom_matrix_enabled, tl!("Multichannel Matrix Routing Grid")).changed() {
         if custom_matrix_enabled {
             target.audio_mapping = Some(mapping.clone());
         } else {
@@ -1738,34 +1789,38 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     if custom_matrix_enabled {
         ui.indent("audio_matrix_indent", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Track Layout:");
+                ui.label(tl!("Track Layout:"));
                 egui::ComboBox::from_id_salt("matrix_track_layout")
                     .selected_text(match mapping.track_layout {
-                        encodercraft_core::AudioTrackLayout::Standard => "Standard",
-                        encodercraft_core::AudioTrackLayout::DiscreteMono => "Discrete Mono Tracks",
-                        encodercraft_core::AudioTrackLayout::StereoPairs => "Stereo Pairs",
-                        encodercraft_core::AudioTrackLayout::Surround51 => "5.1 Surround",
-                        encodercraft_core::AudioTrackLayout::Surround71 => "7.1 / 8-Ch Broadcast",
+                        encodercraft_core::AudioTrackLayout::Standard => tl!("Standard"),
+                        encodercraft_core::AudioTrackLayout::DiscreteMono => tl!("Discrete Mono Tracks"),
+                        encodercraft_core::AudioTrackLayout::StereoPairs => tl!("Stereo Pairs"),
+                        encodercraft_core::AudioTrackLayout::Surround51 => tl!("5.1 Surround"),
+                        encodercraft_core::AudioTrackLayout::Surround71 => tl!("7.1 / 8-Ch Broadcast"),
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::Standard, "Standard");
-                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::DiscreteMono, "Discrete Mono Tracks");
-                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::StereoPairs, "Stereo Pairs");
-                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::Surround51, "5.1 Surround");
-                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::Surround71, "7.1 / 8-Ch Broadcast");
+                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::Standard, tl!("Standard"));
+                        ui.selectable_value(
+                            &mut mapping.track_layout,
+                            encodercraft_core::AudioTrackLayout::DiscreteMono,
+                            tl!("Discrete Mono Tracks"),
+                        );
+                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::StereoPairs, tl!("Stereo Pairs"));
+                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::Surround51, tl!("5.1 Surround"));
+                        ui.selectable_value(&mut mapping.track_layout, encodercraft_core::AudioTrackLayout::Surround71, tl!("7.1 / 8-Ch Broadcast"));
                     });
 
                 ui.separator();
-                if ui.button("1:1 Passthrough").clicked() {
+                if ui.button(tl!("1:1 Passthrough")).clicked() {
                     mapping = encodercraft_core::AudioChannelMapping::new_pass_through(mapping.output_channels);
                 }
-                if ui.button("Discrete 8-Ch").clicked() {
+                if ui.button(tl!("Discrete 8-Ch")).clicked() {
                     mapping = encodercraft_core::AudioChannelMapping::new_discrete_mono(8);
                 }
             });
 
             ui.add_space(4.0);
-            ui.label(RichText::new("Matrix Cross-Routing (Output Channels x Input Channels):").small().color(ui.visuals().weak_text_color()));
+            ui.label(RichText::new(tl!("Matrix Cross-Routing (Output Channels x Input Channels):")).small().color(ui.visuals().weak_text_color()));
 
             let out_count = mapping.output_channels.min(8);
             let in_count = 8.min(mapping.matrix.first().map(|r| r.len()).unwrap_or(2).max(2));
@@ -1773,12 +1828,12 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
             egui::Grid::new("audio_matrix_grid").striped(true).spacing([8.0, 4.0]).show(ui, |ui| {
                 ui.label("");
                 for in_idx in 0..in_count {
-                    ui.label(RichText::new(format!("In {}", in_idx + 1)).strong());
+                    ui.label(RichText::new(crate::i18n::fill("In {number}", &[("number", &(in_idx + 1).to_string())])).strong());
                 }
                 ui.end_row();
 
                 for out_idx in 0..out_count {
-                    ui.label(RichText::new(format!("Out {}", out_idx + 1)).strong());
+                    ui.label(RichText::new(crate::i18n::fill("Out {number}", &[("number", &(out_idx + 1).to_string())])).strong());
                     for in_idx in 0..in_count {
                         let gain = mapping.get_gain(out_idx, in_idx);
                         let is_active = gain > 0.0;
@@ -1797,14 +1852,14 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     }
 }
 
-fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
-    ui.heading("Effects, Overlays & 3D LUTs");
+fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
+    ui.heading(tl!("Effects, Overlays & 3D LUTs"));
     ui.add_space(4.0);
 
     // 1. Timecode Overlay (BITC)
     let mut tc_cfg = target.timecode_overlay.clone().unwrap_or_default();
     let mut tc_enabled = tc_cfg.enabled || target.burn_timecode;
-    if ui.checkbox(&mut tc_enabled, "Timecode Overlay (SMPTE Burn-In)").changed() {
+    if ui.checkbox(&mut tc_enabled, tl!("Timecode Overlay (SMPTE Burn-In)")).changed() {
         tc_cfg.enabled = tc_enabled;
         target.burn_timecode = tc_enabled;
         target.timecode_overlay = Some(tc_cfg.clone());
@@ -1812,36 +1867,36 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     if tc_enabled {
         ui.indent("timecode_overlay_indent", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Position:");
+                ui.label(tl!("Position:"));
                 egui::ComboBox::from_id_salt("tc_pos_combo")
                     .selected_text(match tc_cfg.anchor {
-                        OverlayAnchor::TopLeft => "Top Left",
-                        OverlayAnchor::TopRight => "Top Right",
-                        OverlayAnchor::BottomLeft => "Bottom Left",
-                        OverlayAnchor::BottomRight => "Bottom Right",
-                        OverlayAnchor::Center => "Center",
+                        OverlayAnchor::TopLeft => tl!("Top Left"),
+                        OverlayAnchor::TopRight => tl!("Top Right"),
+                        OverlayAnchor::BottomLeft => tl!("Bottom Left"),
+                        OverlayAnchor::BottomRight => tl!("Bottom Right"),
+                        OverlayAnchor::Center => tl!("Center"),
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::TopLeft, "Top Left");
-                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::TopRight, "Top Right");
-                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::BottomLeft, "Bottom Left");
-                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::BottomRight, "Bottom Right");
-                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::Center, "Center");
+                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::TopLeft, tl!("Top Left"));
+                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::TopRight, tl!("Top Right"));
+                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::BottomLeft, tl!("Bottom Left"));
+                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::BottomRight, tl!("Bottom Right"));
+                        ui.selectable_value(&mut tc_cfg.anchor, OverlayAnchor::Center, tl!("Center"));
                     });
 
-                ui.label("Scale:");
+                ui.label(tl!("Scale:"));
                 ui.add(egui::Slider::new(&mut tc_cfg.scale, 1..=5).text("x"));
             });
             ui.horizontal(|ui| {
-                ui.label("Text Opacity:");
+                ui.label(tl!("Text Opacity:"));
                 ui.add(egui::Slider::new(&mut tc_cfg.text_opacity, 0.1..=1.0));
-                ui.label("Background:");
+                ui.label(tl!("Background:"));
                 ui.add(egui::Slider::new(&mut tc_cfg.bg_opacity, 0.0..=1.0));
             });
             let mut custom_tc = tc_cfg.starting_timecode.clone().unwrap_or_default();
             ui.horizontal(|ui| {
-                ui.label("Start Timecode:");
-                if ui.add(egui::TextEdit::singleline(&mut custom_tc).hint_text("Source Timecode (e.g. 01:00:00:00)")).changed() {
+                ui.label(tl!("Start Timecode:"));
+                if ui.add(egui::TextEdit::singleline(&mut custom_tc).hint_text(tl!("Source Timecode (e.g. 01:00:00:00)"))).changed() {
                     tc_cfg.starting_timecode = if custom_tc.trim().is_empty() { None } else { Some(custom_tc.trim().into()) };
                 }
             });
@@ -1855,37 +1910,37 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     // 2. Name & Dailies Overlay
     let mut name_cfg = target.name_overlay.clone().unwrap_or_default();
     let mut name_enabled = name_cfg.enabled;
-    if ui.checkbox(&mut name_enabled, "Name Overlay (Dailies Burn-In)").changed() {
+    if ui.checkbox(&mut name_enabled, tl!("Name Overlay (Dailies Burn-In)")).changed() {
         name_cfg.enabled = name_enabled;
         target.name_overlay = Some(name_cfg.clone());
     }
     if name_enabled {
         ui.indent("name_overlay_indent", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Prefix:");
+                ui.label(tl!("Prefix:"));
                 ui.text_edit_singleline(&mut name_cfg.prefix);
-                ui.label("Suffix:");
+                ui.label(tl!("Suffix:"));
                 ui.text_edit_singleline(&mut name_cfg.suffix);
             });
             ui.horizontal(|ui| {
-                ui.checkbox(&mut name_cfg.use_source_name, "Include Source File Name");
-                ui.label("Position:");
+                ui.checkbox(&mut name_cfg.use_source_name, tl!("Include Source File Name"));
+                ui.label(tl!("Position:"));
                 egui::ComboBox::from_id_salt("name_pos_combo")
                     .selected_text(match name_cfg.anchor {
-                        OverlayAnchor::TopLeft => "Top Left",
-                        OverlayAnchor::TopRight => "Top Right",
-                        OverlayAnchor::BottomLeft => "Bottom Left",
-                        OverlayAnchor::BottomRight => "Bottom Right",
-                        OverlayAnchor::Center => "Center",
+                        OverlayAnchor::TopLeft => tl!("Top Left"),
+                        OverlayAnchor::TopRight => tl!("Top Right"),
+                        OverlayAnchor::BottomLeft => tl!("Bottom Left"),
+                        OverlayAnchor::BottomRight => tl!("Bottom Right"),
+                        OverlayAnchor::Center => tl!("Center"),
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::TopLeft, "Top Left");
-                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::TopRight, "Top Right");
-                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::BottomLeft, "Bottom Left");
-                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::BottomRight, "Bottom Right");
-                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::Center, "Center");
+                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::TopLeft, tl!("Top Left"));
+                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::TopRight, tl!("Top Right"));
+                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::BottomLeft, tl!("Bottom Left"));
+                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::BottomRight, tl!("Bottom Right"));
+                        ui.selectable_value(&mut name_cfg.anchor, OverlayAnchor::Center, tl!("Center"));
                     });
-                ui.label("Opacity:");
+                ui.label(tl!("Opacity:"));
                 ui.add(egui::Slider::new(&mut name_cfg.opacity, 0.1..=1.0));
             });
             target.name_overlay = Some(name_cfg);
@@ -1898,7 +1953,7 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     // 3. Image Watermark Overlay
     let mut wm_cfg = target.watermark.clone().unwrap_or_default();
     let mut wm_enabled = wm_cfg.enabled;
-    if ui.checkbox(&mut wm_enabled, "Image Watermark Overlay").changed() {
+    if ui.checkbox(&mut wm_enabled, tl!("Image Watermark Overlay")).changed() {
         wm_cfg.enabled = wm_enabled;
         target.watermark = Some(wm_cfg.clone());
     }
@@ -1906,40 +1961,48 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
         ui.indent("wm_overlay_indent", |ui| {
             let mut wm_str = wm_cfg.path.as_ref().and_then(|p| p.to_str()).unwrap_or("").to_string();
             ui.horizontal(|ui| {
-                ui.label("Image File (.png, .jpg, .webp):");
+                ui.label(tl!("Image File (.png, .jpg, .webp):"));
                 if ui.text_edit_singleline(&mut wm_str).changed() {
                     wm_cfg.path = if wm_str.trim().is_empty() { None } else { Some(PathBuf::from(wm_str.trim())) };
                 }
-                if ui.button("Browse...").clicked()
-                    && let Some(file) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp"]).pick_file()
-                {
-                    wm_cfg.path = Some(file);
+                if ui.button(tl!("Browse…")).clicked() {
+                    let callback_job_id = job_id.to_owned();
+                    let target_id = target.target_id.clone();
+                    let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+                    let dialog = FileDialog::open().filter(tl!("Image"), &["png", "jpg", "jpeg", "webp"]);
+                    file_dialogs::ask_for(owner, dialog, move |app, paths| {
+                        if let Some(file) = first(paths)
+                            && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                        {
+                            target.watermark.get_or_insert_with(Default::default).path = Some(file);
+                        }
+                    });
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("Position:");
+                ui.label(tl!("Position:"));
                 egui::ComboBox::from_id_salt("wm_pos_combo")
                     .selected_text(match wm_cfg.anchor {
-                        OverlayAnchor::TopLeft => "Top Left",
-                        OverlayAnchor::TopRight => "Top Right",
-                        OverlayAnchor::BottomLeft => "Bottom Left",
-                        OverlayAnchor::BottomRight => "Bottom Right",
-                        OverlayAnchor::Center => "Center",
+                        OverlayAnchor::TopLeft => tl!("Top Left"),
+                        OverlayAnchor::TopRight => tl!("Top Right"),
+                        OverlayAnchor::BottomLeft => tl!("Bottom Left"),
+                        OverlayAnchor::BottomRight => tl!("Bottom Right"),
+                        OverlayAnchor::Center => tl!("Center"),
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::TopLeft, "Top Left");
-                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::TopRight, "Top Right");
-                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::BottomLeft, "Bottom Left");
-                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::BottomRight, "Bottom Right");
-                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::Center, "Center");
+                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::TopLeft, tl!("Top Left"));
+                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::TopRight, tl!("Top Right"));
+                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::BottomLeft, tl!("Bottom Left"));
+                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::BottomRight, tl!("Bottom Right"));
+                        ui.selectable_value(&mut wm_cfg.anchor, OverlayAnchor::Center, tl!("Center"));
                     });
 
-                ui.label("Scale:");
+                ui.label(tl!("Scale:"));
                 let mut scale_pct = (wm_cfg.scale * 100.0) as u32;
-                if ui.add(egui::Slider::new(&mut scale_pct, 5..=100).text("% width")).changed() {
+                if ui.add(egui::Slider::new(&mut scale_pct, 5..=100).text(tl!("% width"))).changed() {
                     wm_cfg.scale = scale_pct as f32 / 100.0;
                 }
-                ui.label("Opacity:");
+                ui.label(tl!("Opacity:"));
                 ui.add(egui::Slider::new(&mut wm_cfg.opacity, 0.05..=1.0));
             });
             target.watermark = Some(wm_cfg);
@@ -1952,25 +2015,25 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     // 4. Video Limiter
     let mut limiter_cfg = target.video_limiter.clone().unwrap_or_default();
     let mut limiter_enabled = limiter_cfg.enabled;
-    if ui.checkbox(&mut limiter_enabled, "Broadcast Video Limiter").changed() {
+    if ui.checkbox(&mut limiter_enabled, tl!("Broadcast Video Limiter")).changed() {
         limiter_cfg.enabled = limiter_enabled;
         target.video_limiter = Some(limiter_cfg.clone());
     }
     if limiter_enabled {
         ui.indent("limiter_indent", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Clip Level:");
+                ui.label(tl!("Clip Level:"));
                 egui::ComboBox::from_id_salt("limiter_level_combo")
                     .selected_text(match limiter_cfg.clip_level {
-                        VideoLimiterClipLevel::Ire100 => "IRE 100 (Broadcast Legal)",
-                        VideoLimiterClipLevel::Ire103 => "IRE 103 (Permissive Studio)",
+                        VideoLimiterClipLevel::Ire100 => tl!("IRE 100 (Broadcast Legal)"),
+                        VideoLimiterClipLevel::Ire103 => tl!("IRE 103 (Permissive Studio)"),
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut limiter_cfg.clip_level, VideoLimiterClipLevel::Ire100, "IRE 100 (Broadcast Legal)");
-                        ui.selectable_value(&mut limiter_cfg.clip_level, VideoLimiterClipLevel::Ire103, "IRE 103 (Permissive Studio)");
+                        ui.selectable_value(&mut limiter_cfg.clip_level, VideoLimiterClipLevel::Ire100, tl!("IRE 100 (Broadcast Legal)"));
+                        ui.selectable_value(&mut limiter_cfg.clip_level, VideoLimiterClipLevel::Ire103, tl!("IRE 103 (Permissive Studio)"));
                     });
 
-                ui.label("Soft Knee:");
+                ui.label(tl!("Soft Knee:"));
                 ui.add(egui::Slider::new(&mut limiter_cfg.soft_knee_percent, 0.0..=15.0).text("%"));
             });
             target.video_limiter = Some(limiter_cfg);
@@ -1983,15 +2046,15 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     // 5. SDR Conform (HDR to SDR Tone Mapping)
     let mut sdr_cfg = target.sdr_conform.clone().unwrap_or_default();
     let mut sdr_enabled = sdr_cfg.enabled;
-    if ui.checkbox(&mut sdr_enabled, "SDR Conform (Tone-map HDR10 / HLG to Rec.709)").changed() {
+    if ui.checkbox(&mut sdr_enabled, tl!("SDR Conform (Tone-map HDR10 / HLG to Rec.709)")).changed() {
         sdr_cfg.enabled = sdr_enabled;
         target.sdr_conform = Some(sdr_cfg.clone());
     }
     if sdr_enabled {
         ui.indent("sdr_conform_indent", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Target Peak Luminance:");
-                ui.add(egui::Slider::new(&mut sdr_cfg.target_nits, 80.0..=200.0).text("nits (SDR standard: 100)"));
+                ui.label(tl!("Target Peak Luminance:"));
+                ui.add(egui::Slider::new(&mut sdr_cfg.target_nits, 80.0..=200.0).text(tl!("nits (SDR standard: 100)")));
             });
             target.sdr_conform = Some(sdr_cfg);
         });
@@ -2003,14 +2066,22 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     // 6. 3D LUT (.cube, .3dl, .look)
     let mut lut_str = target.lut_path.as_ref().and_then(|p| p.to_str()).unwrap_or("").to_string();
     ui.horizontal(|ui| {
-        ui.label("Apply 3D LUT (.cube, .3dl, .look):");
+        ui.label(tl!("Apply 3D LUT (.cube, .3dl, .look):"));
         if ui.text_edit_singleline(&mut lut_str).changed() {
             target.lut_path = if lut_str.trim().is_empty() { None } else { Some(PathBuf::from(lut_str.trim())) };
         }
-        if ui.button("Browse...").clicked()
-            && let Some(file) = rfd::FileDialog::new().add_filter("3D LUT / Look", &["cube", "3dl", "look"]).pick_file()
-        {
-            target.lut_path = Some(file);
+        if ui.button(tl!("Browse…")).clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            let dialog = FileDialog::open().filter(tl!("3D LUT / Look"), &["cube", "3dl", "look"]);
+            file_dialogs::ask_for(owner, dialog, move |app, paths| {
+                if let Some(file) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.lut_path = Some(file);
+                }
+            });
         }
     });
 
@@ -2020,14 +2091,21 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     // 7. ICC Color Profile (craft-cms)
     let mut icc_str = target.icc_profile_path.as_ref().and_then(|p| p.to_str()).unwrap_or("").to_string();
     ui.horizontal(|ui| {
-        ui.label("ICC Profile (.icc, .icm):");
+        ui.label(tl!("ICC Profile (.icc, .icm):"));
         if ui.text_edit_singleline(&mut icc_str).changed() {
             target.icc_profile_path = if icc_str.trim().is_empty() { None } else { Some(PathBuf::from(icc_str.trim())) };
         }
-        if ui.button("Browse...").clicked()
-            && let Some(file) = rfd::FileDialog::new().add_filter("ICC Profile", &["icc", "icm"]).pick_file()
-        {
-            target.icc_profile_path = Some(file);
+        if ui.button(tl!("Browse…")).clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::open().filter(tl!("ICC Profile"), &["icc", "icm"]), move |app, paths| {
+                if let Some(file) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.icc_profile_path = Some(file);
+                }
+            });
         }
     });
 
@@ -2036,15 +2114,15 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
 
     // 8. HDR Gain Map (craft-gainmap / ISO 21496-1)
     let mut gainmap_enabled = target.apply_gainmap;
-    if ui.checkbox(&mut gainmap_enabled, "ISO 21496-1 HDR Gain Map Tone Mapping").changed() {
+    if ui.checkbox(&mut gainmap_enabled, tl!("ISO 21496-1 HDR Gain Map Tone Mapping")).changed() {
         target.apply_gainmap = gainmap_enabled;
     }
     if gainmap_enabled {
         ui.indent("gainmap_indent", |ui| {
             ui.horizontal(|ui| {
-                ui.label("Target Display Headroom:");
+                ui.label(tl!("Target Display Headroom:"));
                 let mut headroom = target.gainmap_headroom.unwrap_or(2.0);
-                if ui.add(egui::Slider::new(&mut headroom, 0.0..=5.0).text("stops")).changed() {
+                if ui.add(egui::Slider::new(&mut headroom, 0.0..=5.0).text(tl!("stops"))).changed() {
                     target.gainmap_headroom = Some(headroom);
                 }
             });
@@ -2052,32 +2130,39 @@ fn render_effects_tab(ui: &mut Ui, target: &mut OutputTarget) {
     }
 }
 
-fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget) {
-    ui.heading("Closed Captions & Subtitles");
+fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget, job_id: &str) {
+    ui.heading(tl!("Closed Captions & Subtitles"));
     ui.add_space(4.0);
 
     let mut cap_str = target.caption_path.as_ref().and_then(|p| p.to_str()).unwrap_or("").to_string();
     ui.horizontal(|ui| {
-        ui.label("Caption File:");
+        ui.label(tl!("Caption File:"));
         if ui.text_edit_singleline(&mut cap_str).changed() {
             target.caption_path = if cap_str.trim().is_empty() { None } else { Some(PathBuf::from(cap_str.trim())) };
         }
-        if ui.button("Browse...").clicked()
-            && let Some(file) = rfd::FileDialog::new()
-                .add_filter("Captions", &["srt", "vtt", "scc", "mcc", "ttml", "dfxp", "ass", "ssa", "stl", "pjs", "rt", "js"])
-                .pick_file()
-        {
-            target.caption_path = Some(file);
+        if ui.button(tl!("Browse…")).clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            let dialog =
+                FileDialog::open().filter(tl!("Captions"), &["srt", "vtt", "scc", "mcc", "ttml", "dfxp", "ass", "ssa", "stl", "pjs", "rt", "js"]);
+            file_dialogs::ask_for(owner, dialog, move |app, paths| {
+                if let Some(file) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    target.caption_path = Some(file);
+                }
+            });
         }
     });
 
     ui.add_space(6.0);
-    ui.checkbox(&mut target.burn_captions, "Burn Captions into Video (Open Captions)");
+    ui.checkbox(&mut target.burn_captions, tl!("Burn Captions into Video (Open Captions)"));
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let mut has_sidecar = target.caption_format.is_some();
-        if ui.checkbox(&mut has_sidecar, "Generate Sidecar File").changed() {
+        if ui.checkbox(&mut has_sidecar, tl!("Generate Sidecar File")).changed() {
             target.caption_format = if has_sidecar { Some(CaptionExportFormat::WebVtt) } else { None };
         }
 
@@ -2096,7 +2181,7 @@ fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget) {
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label("Time Offset:");
+        ui.label(tl!("Time Offset:"));
         let mut offset = target.caption_offset_ms.unwrap_or(0);
         if ui.add(egui::DragValue::new(&mut offset).speed(25.0).suffix(" ms")).changed() {
             target.caption_offset_ms = if offset == 0 { None } else { Some(offset) };
@@ -2104,58 +2189,72 @@ fn render_captions_tab(ui: &mut Ui, target: &mut OutputTarget) {
     });
 }
 
-fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState) {
-    ui.heading("Publish & Post-Encode Actions");
+fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState, job_id: &str) {
+    ui.heading(tl!("Publish & Post-Encode Actions"));
     ui.add_space(4.0);
 
     ui.horizontal(|ui| {
-        ui.label("Destination Folder:");
+        ui.label(tl!("Destination Folder:"));
         let folder_str = target.output_path.parent().and_then(|p| p.to_str()).unwrap_or("");
         ui.label(RichText::new(folder_str).monospace().small());
-        if ui.button("Choose...").clicked()
-            && let Some(folder) = rfd::FileDialog::new().set_title("Choose Destination Directory").pick_folder()
-        {
-            let file_name = target.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("output.mp4");
-            target.output_path = folder.join(file_name);
+        if ui.button(tl!("Choose…")).clicked() {
+            let callback_job_id = job_id.to_owned();
+            let target_id = target.target_id.clone();
+            let owner = file_dialogs::Owner::of((&callback_job_id, &target_id));
+            file_dialogs::ask_for(owner, FileDialog::folder().title(tl!("Choose Destination Directory")), move |app, paths| {
+                if let Some(folder) = first(paths)
+                    && let Some(target) = editing_target(&mut app.inspector_state, &callback_job_id, &target_id)
+                {
+                    let file_name = target.output_path.file_name().and_then(|s| s.to_str()).unwrap_or("output.mp4");
+                    target.output_path = folder.join(file_name);
+                }
+            });
         }
     });
 
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
-        ui.label("Post-Encode Action:");
-        egui::ComboBox::from_id_salt("inspector_post_action").selected_text(&state.post_encode_action).show_ui(ui, |ui| {
-            ui.selectable_value(&mut state.post_encode_action, "None".into(), "Do Nothing");
-            ui.selectable_value(&mut state.post_encode_action, "Reveal".into(), "Reveal in File Manager");
-            ui.selectable_value(&mut state.post_encode_action, "Play".into(), "Play in Default Media Player");
-        });
+        ui.label(tl!("Post-Encode Action:"));
+        egui::ComboBox::from_id_salt("inspector_post_action")
+            .selected_text(match state.post_encode_action.as_str() {
+                "None" => tl!("Do Nothing"),
+                "Reveal" => tl!("Reveal in File Manager"),
+                "Play" => tl!("Play in Default Media Player"),
+                other => tl!(other),
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut state.post_encode_action, "None".into(), tl!("Do Nothing"));
+                ui.selectable_value(&mut state.post_encode_action, "Reveal".into(), tl!("Reveal in File Manager"));
+                ui.selectable_value(&mut state.post_encode_action, "Play".into(), tl!("Play in Default Media Player"));
+            });
     });
 }
 
 fn render_loudness_tab(ui: &mut Ui, target: &mut OutputTarget) {
-    ui.heading("EBU R128 / ITU-R BS.1770 Loudness Normalization");
+    ui.heading(tl!("EBU R128 / ITU-R BS.1770 Loudness Normalization"));
     ui.add_space(4.0);
 
     let mut lufs = target.target_lufs.unwrap_or(-23.0);
     ui.horizontal(|ui| {
-        ui.label("Integrated Target (LUFS):");
+        ui.label(tl!("Integrated Target (LUFS):"));
         if ui.add(egui::DragValue::new(&mut lufs).range(-36.0..=-6.0).speed(0.5)).changed() {
             target.target_lufs = Some(lufs);
         }
     });
 
     ui.horizontal(|ui| {
-        ui.label("True Peak Ceiling:");
-        ui.label("-1.0 dBFS (4x Oversampled Brickwall)");
+        ui.label(tl!("True Peak Ceiling:"));
+        ui.label(tl!("-1.0 dBFS (4x Oversampled Brickwall)"));
     });
 }
 
 fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientInfo, target: &mut OutputTarget) {
-    ui.heading("Job & Dublin Core / Adobe XMP Metadata");
+    ui.heading(tl!("Job & Dublin Core / Adobe XMP Metadata"));
     ui.add_space(4.0);
 
     ui.horizontal(|ui| {
-        ui.label("Submitting Application:");
+        ui.label(tl!("Submitting Application:"));
         ui.label(&client_info.app_name);
     });
 
@@ -2164,7 +2263,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut title = meta.title.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Title (dc:title):");
+        ui.label(tl!("Title (dc:title):"));
         if ui.text_edit_singleline(&mut title).changed() {
             meta.title = if title.trim().is_empty() { None } else { Some(title) };
             changed = true;
@@ -2173,7 +2272,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut creator = meta.creator.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Artist / Creator (dc:creator):");
+        ui.label(tl!("Artist / Creator (dc:creator):"));
         if ui.text_edit_singleline(&mut creator).changed() {
             meta.creator = if creator.trim().is_empty() { None } else { Some(creator) };
             changed = true;
@@ -2182,7 +2281,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut album = meta.album.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Album (xmpDM:album):");
+        ui.label(tl!("Album (xmpDM:album):"));
         if ui.text_edit_singleline(&mut album).changed() {
             meta.album = if album.trim().is_empty() { None } else { Some(album) };
             changed = true;
@@ -2191,7 +2290,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut track_str = meta.track_number.map(|t| t.to_string()).unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Track Number (xmpDM:trackNumber):");
+        ui.label(tl!("Track Number (xmpDM:trackNumber):"));
         if ui.add(egui::TextEdit::singleline(&mut track_str).desired_width(60.0)).changed() {
             meta.track_number = track_str.trim().parse::<u32>().ok();
             changed = true;
@@ -2200,7 +2299,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut year_str = meta.year.map(|y| y.to_string()).unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Year (xmpDM:releaseDate):");
+        ui.label(tl!("Year (xmpDM:releaseDate):"));
         if ui.add(egui::TextEdit::singleline(&mut year_str).desired_width(80.0)).changed() {
             meta.year = year_str.trim().parse::<u32>().ok();
             changed = true;
@@ -2209,7 +2308,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut genre = meta.genre.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Genre (xmpDM:genre):");
+        ui.label(tl!("Genre (xmpDM:genre):"));
         if ui.text_edit_singleline(&mut genre).changed() {
             meta.genre = if genre.trim().is_empty() { None } else { Some(genre) };
             changed = true;
@@ -2218,7 +2317,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut desc = meta.description.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Description (dc:description):");
+        ui.label(tl!("Description (dc:description):"));
         if ui.text_edit_singleline(&mut desc).changed() {
             meta.description = if desc.trim().is_empty() { None } else { Some(desc) };
             changed = true;
@@ -2227,7 +2326,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut copyright = meta.copyright.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Copyright Notice (dc:rights):");
+        ui.label(tl!("Copyright Notice (dc:rights):"));
         if ui.text_edit_singleline(&mut copyright).changed() {
             meta.copyright = if copyright.trim().is_empty() { None } else { Some(copyright) };
             changed = true;
@@ -2236,7 +2335,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut composer = meta.composer.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("Composer / Songwriter (xmpDM:composer):");
+        ui.label(tl!("Composer / Songwriter (xmpDM:composer):"));
         if ui.text_edit_singleline(&mut composer).changed() {
             meta.composer = if composer.trim().is_empty() { None } else { Some(composer) };
             changed = true;
@@ -2245,7 +2344,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
 
     let mut isrc = meta.isrc.clone().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.label("ISRC Code (xmpDM:ISRC):");
+        ui.label(tl!("ISRC Code (xmpDM:ISRC):"));
         if ui.text_edit_singleline(&mut isrc).changed() {
             meta.isrc = if isrc.trim().is_empty() { None } else { Some(isrc) };
             changed = true;
@@ -2253,7 +2352,7 @@ fn render_metadata_tab(ui: &mut Ui, client_info: &mut encodercraft_core::ClientI
     });
 
     ui.add_space(4.0);
-    if ui.checkbox(&mut meta.export_sidecar_xmp, "Export External Sidecar .xmp File").changed() {
+    if ui.checkbox(&mut meta.export_sidecar_xmp, tl!("Export External Sidecar .xmp File")).changed() {
         changed = true;
     }
 
@@ -2408,10 +2507,28 @@ mod tests {
         assert_eq!(state.compare_split_fraction, 0.65);
 
         egui::__run_test_ui(|ui| {
-            render_effects_tab(ui, &mut target);
+            render_effects_tab(ui, &mut target, "job");
         });
 
         assert!(target.burn_timecode || target.timecode_overlay.is_some() || !target.preset_name.is_empty());
+    }
+
+    #[test]
+    fn file_dialog_answer_only_edits_the_original_job() {
+        let mut state = InspectorState {
+            job_spec: Some(CraftJobSpec {
+                version: "1.0".into(),
+                job_id: "new-job".into(),
+                client_info: encodercraft_core::ClientInfo { app_name: "test".into(), app_version: "1.0".into(), pid: 1, user_notes: None },
+                priority: encodercraft_core::JobPriority::Normal,
+                start_policy: encodercraft_core::StartPolicy::AutoStart,
+                source: SourceDescriptor::File { path: PathBuf::from("input.mov"), start_tick: None, duration_ticks: None, timebase: None },
+                targets: vec![OutputTarget { target_id: "target-1".into(), output_path: PathBuf::from("new.mp4"), ..Default::default() }],
+            }),
+            ..Default::default()
+        };
+
+        assert!(editing_target(&mut state, "old-job", "target-1").is_none());
     }
 
     #[test]

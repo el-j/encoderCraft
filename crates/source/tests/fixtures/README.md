@@ -1,7 +1,7 @@
 # Decoder test fixtures
 
-Tiny (96x64, 15 frames, 25 fps, no audio) streams used by `tests/decoders.rs` and
-`tests/fuzz_decoders.rs`. Each was produced by an independent encoder (FFmpeg with
+Tiny (96x64, 15 frames, 25 fps, no audio) streams used by `tests/it/decoders.rs` and
+`tests/it/fuzz_decoders.rs`. Each was produced by an independent encoder (FFmpeg with
 libx264, libx265, libvpx, libvpx-vp9, SVT-AV1, prores_ks and mpeg2video) from the
 `testsrc2` generator, so decoding is checked against streams we did not write ourselves.
 

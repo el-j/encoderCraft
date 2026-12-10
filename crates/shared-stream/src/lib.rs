@@ -14,6 +14,7 @@
 //! Skipping the first or last step loses packets (see `publish_with`).
 
 use std::fmt::Display;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use encodercraft_core::EncoderError;
 use iceoryx2::node::{Node, NodeBuilder};
@@ -27,6 +28,7 @@ const HEADER_MAGIC: &[u8; 4] = b"ECST";
 const HEADER_VERSION: u16 = 1;
 const STREAM_BUFFER_DEPTH: usize = 2;
 const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const NODE_CREATE_ATTEMPTS: u32 = 20;
 
 /// Maximum media payload accepted in a single shared-memory packet.
 pub const MAX_SHARED_STREAM_PAYLOAD_BYTES: usize = 512 * 1024 * 1024;
@@ -36,6 +38,55 @@ type SharedService = PortFactory<IpcService, [u8], ()>;
 type SharedPublisher = Publisher<IpcService, [u8], ()>;
 type SharedSubscriber = Subscriber<IpcService, [u8], ()>;
 type SharedSample = iceoryx2::sample::Sample<IpcService, [u8], ()>;
+
+struct PanicDrop<T> {
+    value: Option<T>,
+}
+
+impl<T> PanicDrop<T> {
+    fn new(value: T) -> Self {
+        Self { value: Some(value) }
+    }
+
+    fn with<R>(&self, action: &str, f: impl FnOnce(&T) -> Result<R, EncoderError>) -> Result<R, EncoderError> {
+        let Some(value) = self.value.as_ref() else {
+            return Err(EncoderError::Internal(format!("{action}: shared stream resource is no longer available")));
+        };
+        f(value)
+    }
+
+    fn get(&self) -> Option<&T> {
+        self.value.as_ref()
+    }
+}
+
+impl<T> Drop for PanicDrop<T> {
+    fn drop(&mut self) {
+        let Some(value) = self.value.take() else {
+            return;
+        };
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(value))) {
+            std::mem::forget(payload);
+            log_cleanup_panic();
+        }
+    }
+}
+
+fn log_cleanup_panic() {
+    if let Err(payload) = catch_unwind(|| log::error!("shared stream cleanup panicked; the process was kept running")) {
+        std::mem::forget(payload);
+    }
+}
+
+fn caught_iceoryx_panic<T>(action: &str, f: impl FnOnce() -> Result<T, EncoderError>) -> Result<T, EncoderError> {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(result) => result,
+        Err(payload) => {
+            std::mem::forget(payload);
+            Err(EncoderError::Io(format!("{action}: shared-memory backend panicked")))
+        }
+    }
+}
 
 /// Media packet category carried by the shared stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,10 +121,14 @@ pub struct SharedStreamHeader {
 
 /// Producer for bounded shared-memory media packets.
 pub struct SharedStreamPublisher {
-    _node: Node<IpcService>,
-    _service: SharedService,
-    publisher: SharedPublisher,
+    state: PublisherState,
     max_payload_bytes: usize,
+}
+
+struct PublisherState {
+    publisher: PanicDrop<SharedPublisher>,
+    service: PanicDrop<SharedService>,
+    _node: PanicDrop<Node<IpcService>>,
 }
 
 impl SharedStreamPublisher {
@@ -83,53 +138,85 @@ impl SharedStreamPublisher {
     /// reserved for it up front (and committed immediately on Windows), so size it to the stream
     /// rather than to [`MAX_SHARED_STREAM_PAYLOAD_BYTES`].
     pub fn create(service_name: &str, max_payload_bytes: usize) -> Result<Self, EncoderError> {
+        caught_iceoryx_panic("create shared stream publisher", || Self::create_inner(service_name, max_payload_bytes))
+    }
+
+    fn create_inner(service_name: &str, max_payload_bytes: usize) -> Result<Self, EncoderError> {
         if max_payload_bytes == 0 || max_payload_bytes > MAX_SHARED_STREAM_PAYLOAD_BYTES {
             return Err(EncoderError::InvalidJobSpec(format!(
                 "shared stream capacity {max_payload_bytes} must be between 1 and {MAX_SHARED_STREAM_PAYLOAD_BYTES} bytes"
             )));
         }
-        let node = NodeBuilder::new().create::<IpcService>().map_err(|error| io_error("create shared stream node", error))?;
+        let node = PanicDrop::new(shared_node()?);
         let name = ServiceName::new(service_name).map_err(|error| EncoderError::InvalidJobSpec(format!("invalid shared stream name: {error}")))?;
-        let service = stream_service(&node, &name)?;
-        let publisher = service
-            .publisher_builder()
-            .initial_max_slice_len(max_payload_bytes.saturating_add(HEADER_SIZE))
-            .max_loaned_samples(STREAM_BUFFER_DEPTH)
-            .backpressure_strategy(BackpressureStrategy::RetryUntilDelivered)
-            .create()
-            .map_err(|error| io_error("create shared stream publisher", error))?;
+        let service = PanicDrop::new(node.with("create shared stream publisher", |node| stream_service(node, &name))?);
+        let publisher = PanicDrop::new(service.with("create shared stream publisher", |service| {
+            service
+                .publisher_builder()
+                .initial_max_slice_len(max_payload_bytes.saturating_add(HEADER_SIZE))
+                .max_loaned_samples(STREAM_BUFFER_DEPTH)
+                .backpressure_strategy(BackpressureStrategy::RetryUntilDelivered)
+                .create()
+                .map_err(|error| io_error("create shared stream publisher", error))
+        })?);
 
-        Ok(Self { _node: node, _service: service, publisher, max_payload_bytes })
+        Ok(Self { state: PublisherState { publisher, service, _node: node }, max_payload_bytes })
     }
 
     /// Blocks until a receiver is attached or `timeout` elapses. Packets published while no
     /// receiver is attached are dropped, so producers call this before the first packet.
     pub fn wait_for_subscriber(&self, timeout: std::time::Duration) -> bool {
-        let deadline = std::time::Instant::now() + timeout;
-        loop {
-            if self._service.dynamic_config().number_of_subscribers() > 0 && self.publisher.update_connections().is_ok() {
-                return true;
+        match caught_iceoryx_panic("wait for shared stream subscriber", || Ok(self.wait_for_subscriber_inner(timeout))) {
+            Ok(attached) => attached,
+            Err(error) => {
+                log::error!("{error}");
+                false
             }
-            if std::time::Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+
+    fn wait_for_subscriber_inner(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        self.state
+            .service
+            .with("wait for shared stream subscriber", |service| {
+                self.state.publisher.with("wait for shared stream subscriber", |publisher| {
+                    loop {
+                        if service.dynamic_config().number_of_subscribers() > 0 && publisher.update_connections().is_ok() {
+                            return Ok(true);
+                        }
+                        if std::time::Instant::now() >= deadline {
+                            return Ok(false);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                })
+            })
+            .unwrap_or_else(|error| {
+                log::error!("{error}");
+                false
+            })
     }
 
     /// Publishes the end-of-stream packet, then keeps the stream alive until every receiver has
     /// detached or `timeout` elapses. Packets live in the publisher's shared memory, so dropping a
     /// publisher while receivers still hold unread packets would discard them.
     pub fn finish(self, timeout: std::time::Duration) -> Result<bool, EncoderError> {
+        caught_iceoryx_panic("finish shared stream publisher", || self.finish_inner(timeout))
+    }
+
+    fn finish_inner(self, timeout: std::time::Duration) -> Result<bool, EncoderError> {
         self.publish_with(SharedStreamHeader { kind: SharedStreamKind::EndOfStream, pts: 0, duration: 0, payload_bytes: 0 }, |_| Ok(()))?;
         let deadline = std::time::Instant::now() + timeout;
-        while self._service.dynamic_config().number_of_subscribers() > 0 {
-            if std::time::Instant::now() >= deadline {
-                return Ok(false);
+        self.state.service.with("finish shared stream publisher", |service| {
+            while service.dynamic_config().number_of_subscribers() > 0 {
+                if std::time::Instant::now() >= deadline {
+                    return Ok(false);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        Ok(true)
+            Ok(true)
+        })
     }
 
     /// Loans shared memory to the caller, which fills it in place before publication.
@@ -137,6 +224,14 @@ impl SharedStreamPublisher {
     /// The callback writes directly into the shared sample; media bytes are not copied into a
     /// socket buffer or serialized `Vec`.
     pub fn publish_with(&self, header: SharedStreamHeader, mut fill: impl FnMut(&mut [u8]) -> Result<(), EncoderError>) -> Result<(), EncoderError> {
+        caught_iceoryx_panic("publish shared stream packet", || self.publish_with_inner(header, &mut fill))
+    }
+
+    fn publish_with_inner(
+        &self,
+        header: SharedStreamHeader,
+        fill: &mut impl FnMut(&mut [u8]) -> Result<(), EncoderError>,
+    ) -> Result<(), EncoderError> {
         if header.payload_bytes > self.max_payload_bytes as u64 {
             return Err(EncoderError::InvalidJobSpec(format!(
                 "shared stream payload ({} bytes) exceeds this stream's {} byte capacity",
@@ -156,49 +251,72 @@ impl SharedStreamPublisher {
         // connection buffer is full, and `send` reports that as zero deliveries. Retry until it is
         // connected, or give up when it detaches or never connects.
         let deadline = std::time::Instant::now() + ATTACH_TIMEOUT;
-        loop {
-            let mut sample = self.publisher.loan_slice(sample_len).map_err(|error| io_error("loan shared stream sample", error))?;
-            let bytes = sample.payload_mut();
-            let (header_bytes, media_bytes) = bytes.split_at_mut(HEADER_SIZE);
-            encode_header(header, header_bytes)?;
-            fill(media_bytes)?;
-            let delivered = sample.send().map_err(|error| io_error("publish shared stream sample", error))?;
-            if delivered > 0 || self._service.dynamic_config().number_of_subscribers() == 0 {
-                return Ok(());
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(EncoderError::Io("shared stream receiver attached but never connected".into()));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            self.publisher.update_connections().map_err(|error| io_error("update shared stream connections", error))?;
-        }
+        self.state.service.with("publish shared stream packet", |service| {
+            self.state.publisher.with("publish shared stream packet", |publisher| {
+                loop {
+                    let mut sample = publisher.loan_slice(sample_len).map_err(|error| io_error("loan shared stream sample", error))?;
+                    let bytes = sample.payload_mut();
+                    let (header_bytes, media_bytes) = bytes.split_at_mut(HEADER_SIZE);
+                    encode_header(header, header_bytes)?;
+                    fill(media_bytes)?;
+                    let delivered = sample.send().map_err(|error| io_error("publish shared stream sample", error))?;
+                    if delivered > 0 || service.dynamic_config().number_of_subscribers() == 0 {
+                        return Ok(());
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err(EncoderError::Io("shared stream receiver attached but never connected".into()));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    publisher.update_connections().map_err(|error| io_error("update shared stream connections", error))?;
+                }
+            })
+        })
     }
 }
 
 /// Consumer for bounded shared-memory media packets.
 pub struct SharedStreamReceiver {
-    _node: Node<IpcService>,
-    _service: SharedService,
-    subscriber: SharedSubscriber,
+    state: ReceiverState,
+}
+
+struct ReceiverState {
+    subscriber: PanicDrop<SharedSubscriber>,
+    _service: PanicDrop<SharedService>,
+    _node: PanicDrop<Node<IpcService>>,
 }
 
 impl SharedStreamReceiver {
     /// Opens or creates a local stream service and subscribes to its shared samples.
     pub fn open(service_name: &str) -> Result<Self, EncoderError> {
-        let node = NodeBuilder::new().create::<IpcService>().map_err(|error| io_error("create shared stream node", error))?;
-        let name = ServiceName::new(service_name).map_err(|error| EncoderError::InvalidJobSpec(format!("invalid shared stream name: {error}")))?;
-        let service = stream_service(&node, &name)?;
-        let subscriber = service.subscriber_builder().create().map_err(|error| io_error("create shared stream subscriber", error))?;
+        caught_iceoryx_panic("open shared stream receiver", || Self::open_inner(service_name))
+    }
 
-        Ok(Self { _node: node, _service: service, subscriber })
+    fn open_inner(service_name: &str) -> Result<Self, EncoderError> {
+        let node = PanicDrop::new(shared_node()?);
+        let name = ServiceName::new(service_name).map_err(|error| EncoderError::InvalidJobSpec(format!("invalid shared stream name: {error}")))?;
+        let service = PanicDrop::new(node.with("open shared stream receiver", |node| stream_service(node, &name))?);
+        let subscriber = PanicDrop::new(service.with("open shared stream receiver", |service| {
+            service.subscriber_builder().create().map_err(|error| io_error("create shared stream subscriber", error))
+        })?);
+
+        Ok(Self { state: ReceiverState { subscriber, _service: service, _node: node } })
     }
 
     /// Receives the next packet without copying its media payload.
     pub fn receive(&self) -> Result<Option<SharedStreamPacket>, EncoderError> {
-        let Some(sample) = self.subscriber.receive().map_err(|error| io_error("receive shared stream sample", error))? else {
+        caught_iceoryx_panic("receive shared stream packet", || self.receive_inner())
+    }
+
+    fn receive_inner(&self) -> Result<Option<SharedStreamPacket>, EncoderError> {
+        let Some(sample) = self.state.subscriber.with("receive shared stream packet", |subscriber| {
+            subscriber.receive().map_err(|error| io_error("receive shared stream sample", error))
+        })?
+        else {
             return Ok(None);
         };
-        let bytes = sample.payload();
+        let sample = PanicDrop::new(sample);
+        let bytes =
+            sample.get().ok_or_else(|| EncoderError::Internal("receive shared stream packet: sample is no longer available".into()))?.payload();
         let header_bytes =
             bytes.get(..HEADER_SIZE).ok_or_else(|| EncoderError::InvalidJobSpec("shared stream packet is shorter than its header".into()))?;
         let header = decode_header(header_bytes)?;
@@ -222,13 +340,14 @@ impl SharedStreamReceiver {
 /// Received packet. Its payload remains in shared memory for this value's lifetime.
 pub struct SharedStreamPacket {
     pub header: SharedStreamHeader,
-    sample: SharedSample,
+    sample: PanicDrop<SharedSample>,
 }
 
 impl SharedStreamPacket {
     /// Borrows the media bytes directly from the shared-memory sample.
     pub fn payload(&self) -> Result<&[u8], EncoderError> {
-        self.sample.payload().get(HEADER_SIZE..).ok_or_else(|| EncoderError::InvalidJobSpec("shared stream packet is shorter than its header".into()))
+        let sample = self.sample.get().ok_or_else(|| EncoderError::Internal("read shared stream packet: sample is no longer available".into()))?;
+        sample.payload().get(HEADER_SIZE..).ok_or_else(|| EncoderError::InvalidJobSpec("shared stream packet is shorter than its header".into()))
     }
 }
 
@@ -236,20 +355,39 @@ impl SharedStreamPacket {
 /// loser of that race (seen on Windows) gets a transient failure that a retry resolves.
 const SERVICE_OPEN_ATTEMPTS: u32 = 20;
 
+fn shared_node() -> Result<Node<IpcService>, EncoderError> {
+    let mut attempt = 1;
+    loop {
+        let node = caught_iceoryx_panic("create shared stream node", || {
+            NodeBuilder::new().create::<IpcService>().map_err(|error| io_error("create shared stream node", error))
+        });
+        match node {
+            Ok(node) => return Ok(node),
+            Err(error) if attempt >= NODE_CREATE_ATTEMPTS => return Err(error),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+}
+
 fn stream_service(node: &Node<IpcService>, name: &ServiceName) -> Result<SharedService, EncoderError> {
     let mut attempt = 1;
     loop {
-        let opened = node
-            .service_builder(name)
-            .publish_subscribe::<[u8]>()
-            .enable_safe_overflow(false)
-            .subscriber_max_borrowed_samples(STREAM_BUFFER_DEPTH)
-            .history_size(0)
-            .subscriber_max_buffer_size(STREAM_BUFFER_DEPTH)
-            .open_or_create();
+        let opened = caught_iceoryx_panic("open shared stream service", || {
+            node.service_builder(name)
+                .publish_subscribe::<[u8]>()
+                .enable_safe_overflow(false)
+                .subscriber_max_borrowed_samples(STREAM_BUFFER_DEPTH)
+                .history_size(0)
+                .subscriber_max_buffer_size(STREAM_BUFFER_DEPTH)
+                .open_or_create()
+                .map_err(|error| io_error("open shared stream service", error))
+        });
         match opened {
             Ok(service) => return Ok(service),
-            Err(error) if attempt >= SERVICE_OPEN_ATTEMPTS => return Err(io_error("open shared stream service", error)),
+            Err(error) if attempt >= SERVICE_OPEN_ATTEMPTS => return Err(error),
             Err(_) => {
                 attempt += 1;
                 std::thread::sleep(std::time::Duration::from_millis(25));
@@ -336,7 +474,76 @@ fn io_error(action: &str, error: impl Display) -> EncoderError {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn escaped_backend_panics_become_errors() {
+        let result = caught_iceoryx_panic("synthetic backend action", || -> Result<(), EncoderError> {
+            panic!("synthetic shared-memory panic");
+        });
+
+        assert!(matches!(result, Err(EncoderError::Io(_))));
+    }
+
+    #[test]
+    fn multiple_backend_destructors_do_not_abort() {
+        const CHILD: &str = "ENCODERCRAFT_SHARED_STREAM_DESTRUCTOR_CHILD";
+        struct PanicOnDrop;
+        impl Drop for PanicOnDrop {
+            fn drop(&mut self) {
+                panic!("synthetic shared-memory destructor panic");
+            }
+        }
+        if std::env::var_os(CHILD).is_some() {
+            drop([PanicDrop::new(PanicOnDrop), PanicDrop::new(PanicOnDrop)]);
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::multiple_backend_destructors_do_not_abort", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "child failed: {}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn panicking_caught_payload_does_not_abort() {
+        const CHILD: &str = "ENCODERCRAFT_SHARED_STREAM_PAYLOAD_CHILD";
+        struct PanicPayload;
+        impl Drop for PanicPayload {
+            fn drop(&mut self) {
+                panic!("synthetic panic-payload destructor panic");
+            }
+        }
+
+        if std::env::var_os(CHILD).is_some() {
+            let result = caught_iceoryx_panic("synthetic payload panic", || -> Result<(), EncoderError> {
+                std::panic::panic_any(PanicPayload);
+            });
+            assert!(matches!(result, Err(EncoderError::Io(_))));
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::panicking_caught_payload_does_not_abort", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "child failed: {}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn publish_callback_panics_become_errors() {
+        let publisher = SharedStreamPublisher::create(&service_name(), 64).unwrap();
+        let result = publisher.publish_with(
+            SharedStreamHeader { kind: SharedStreamKind::VideoFrame, pts: 0, duration: 1, payload_bytes: 4 },
+            |_| -> Result<(), EncoderError> { panic!("synthetic packet callback panic") },
+        );
+
+        assert!(matches!(result, Err(EncoderError::Io(_))));
+    }
 
     fn service_name() -> String {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -360,7 +567,8 @@ mod tests {
         assert_eq!(packet.header.kind, SharedStreamKind::VideoFrame);
         assert_eq!(packet.header.pts, 24);
         assert_eq!(packet.payload().unwrap(), &[1, 2, 3, 4]);
-        assert_eq!(packet.payload().unwrap().as_ptr(), packet.sample.payload().get(HEADER_SIZE..).unwrap().as_ptr());
+        let sample = packet.sample.get().unwrap();
+        assert_eq!(packet.payload().unwrap().as_ptr(), sample.payload().get(HEADER_SIZE..).unwrap().as_ptr());
     }
 
     #[test]

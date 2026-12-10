@@ -2,7 +2,7 @@
 
 > **Target:** `encoderCraft` (`el-j/encodercraft` → `storytold/encodercraft`)  
 > **Prepared for:** el-j / storytold  
-> **Status:** M0–M52 implementation complete; v0.1.0-beta.2 release ready  
+> **Status:** M0–M52 implementation complete; v0.1.0-beta.3 release ready  
 > **Verification:** 100% CI compliance via `cargo xtask ci` (>300 unit, fuzz, layout, and integration tests passed; strict L0–L7 layers enforced)
 
 ---
@@ -689,7 +689,7 @@ flowchart LR
    - Evaluated upstream `craft-libs` crates (`craft-media`, `craft-ui`, `craft-window`, `craft-menu`, `craft-keymap`, `craft-cms`, `craft-text`, `craft-crw`, `craft-jpeg`, `craft-pdf`) for unified integration.
    - Documented transform execution order and numeric precision requirements.
 4. [x] **Exhaustive Industry-Grade End-to-End Integration Test Suite ([#174](https://github.com/el-j/encoderCraft/issues/174)):**
-   - Created `crates/engine/tests/industry_e2e.rs` covering video transforms matrix, audio lip-sync delay offset and surround matrix routing, batch queue multi-target lifecycle and journal persistence, watch folder automation with settle-delay quiescence probing, and TCP IPC daemon dispatch.
+   - Created `crates/engine/tests/it/industry_e2e.rs` covering video transforms matrix, audio lip-sync delay offset and surround matrix routing, batch queue multi-target lifecycle and journal persistence, watch folder automation with settle-delay quiescence probing, and TCP IPC daemon dispatch.
 
 ---
 
@@ -896,7 +896,7 @@ Tracked under GitHub [M46 — User-Installable Codec Providers](https://github.c
 6. [x] **M46.6: Integrate One External Video Encoder End to End ([#256](https://github.com/el-j/encoderCraft/issues/256))** — Prove frame-to-packet provider operation through an existing compatible muxer with regression and conformance fixtures (`crates/pipeline/src/pipeline.rs`, `crates/engine/src/queue.rs`).
 7. [x] **M46.7: Extend the Contract to Audio and Decoding ([#257](https://github.com/el-j/encoderCraft/issues/257))** — Add independently declared audio encode and video/audio decode operations with explicit format and timestamp contracts (`crates/engine/src/provider/adapter.rs`, `crates/engine/src/provider/registry.rs`).
 8. [x] **M46.8: Expose Provider Management Through Commands, CLI, and GUI ([#258](https://github.com/el-j/encoderCraft/issues/258))** — Add review/inspect/test/enable/disable/remove workflows using the normal `CommandSpec` surface, headless CLI subcommands, and Preferences GUI tab (`crates/engine/src/cmd/mod.rs`, `apps/encodercraft-cli/src/main.rs`, `crates/ui-egui/src/prefs_dialog.rs`).
-9. [x] **M46.9: Complete Conformance, Packaging, and Operator Documentation ([#259](https://github.com/el-j/encoderCraft/issues/259))** — Verify GUI/headless behavior, cross-platform packaging, queue recovery, and user/provider-author documentation (`docs/codec-provider-system.md`, `crates/engine/tests/test_provider_lifecycle.rs`).
+9. [x] **M46.9: Complete Conformance, Packaging, and Operator Documentation ([#259](https://github.com/el-j/encoderCraft/issues/259))** — Verify GUI/headless behavior, cross-platform packaging, queue recovery, and user/provider-author documentation (`docs/codec-provider-system.md`, `crates/engine/tests/it/test_provider_lifecycle.rs`).
 
 **Completion Gate:** A user can install a compatible local provider absent from the release, explicitly review and enable it, select its declared codec operation through the normal GUI or CLI path, and encode through a compatible existing muxer. Invalid, incompatible, oversized, cancelled, or crashed provider operations must return clear errors without crashing the app, hanging, exhausting unbounded memory, corrupting the journal, or changing the built-in path.
 
@@ -968,7 +968,7 @@ Guarantee rock-solid media transcoding and desktop ergonomics by delivering resi
 2. [x] **M50.2: Draggable column dividers and left-aligned preset names in Preset Browser ([#301](https://github.com/el-j/encoderCraft/issues/301))** — Added resizable column headers via `render_resizable_preset_header` in `preset_browser.rs` and converted centered buttons into left-to-right aligned layouts matching standard desktop design guidelines.
 3. [x] **M50.3: Robust visual preview rendering for still images and multi-page PDFs ([#302](https://github.com/el-j/encoderCraft/issues/302))** — Integrated `render_pdf_page_to_rgba` and `pdf_page_count` in `preview_panel.rs`, caching GPU textures per page with interactive scrubbing, egui repaint requests, and aspect-correct display.
 4. [x] **M50.4: Preset selection container & file extension synchronization with PDF multi-format rasterization ([#303](https://github.com/el-j/encoderCraft/issues/303))** — Added `apply_preset_to_output_target` to automatically synchronize target container, video/audio export toggles, bitrate, and output path extension upon preset selection; routed all still image containers (JPEG, PNG, TIFF, WebP, BMP, OpenEXR, etc.) through the universal PDF renderer when ingesting PDF documents.
-5. [x] **M50.5: Comprehensive blackbox codec-to-codec conversion matrix test suite ([#304](https://github.com/el-j/encoderCraft/issues/304))** — Created synthetic blackbox test suite in `tests/test_blackbox_codec_matrix.rs` verifying video-to-video (MP4 -> ProRes MOV, WebM VP9), audio-to-audio (WAV -> MP3, FLAC, AIFF, OGG, CAF, Opus), PDF-to-images/markdown, vector graphics (SVG -> EPS, VectorCraft), still image conversion (PNG -> JPEG, WebP, TIFF, BMP), and 3D spatial mesh conversion (STL -> GLB, OBJ, PLY).
+5. [x] **M50.5: Comprehensive blackbox codec-to-codec conversion matrix test suite ([#304](https://github.com/el-j/encoderCraft/issues/304))** — Created synthetic blackbox test suite in `tests/it/test_blackbox_codec_matrix.rs` verifying video-to-video (MP4 -> ProRes MOV, WebM VP9), audio-to-audio (WAV -> MP3, FLAC, AIFF, OGG, CAF, Opus), PDF-to-images/markdown, vector graphics (SVG -> EPS, VectorCraft), still image conversion (PNG -> JPEG, WebP, TIFF, BMP), and 3D spatial mesh conversion (STL -> GLB, OBJ, PLY).
 
 **Verification Gate:** `cargo xtask ci` passes 100% across formatting, clippy `-D warnings`, all unit/integration/fuzz tests, and architectural layer validation.
 
@@ -1007,6 +1007,20 @@ Ingest newly unified and added codecs from upstream `storytold/craft-libs`: migr
 7. [x] **M52.7: End-to-End Blackbox Codec Matrix & Conformance Test Suite for Upstream Codecs ([#336](https://github.com/el-j/encoderCraft/issues/336))** — Synthetic test suite validating roundtrip transcode integrity, format bitstreams, metadata preservation, and GUI parameter sync across all newly added upstream codecs.
 
 **Verification Gate:** `cargo xtask ci` passes 100% across formatting, clippy `-D warnings`, all unit/integration/fuzz tests, and architectural layer validation.
+
+---
+
+### Milestone 53: ArtCraft Ecosystem Consolidation & Shared Infrastructure Alignment
+Tracked under Milestone [M53 - ArtCraft Ecosystem Consolidation & Shared Infrastructure Alignment](https://github.com/el-j/encoderCraft/milestone/31) addressing issues [#360](https://github.com/el-j/encoderCraft/issues/360)–[#363](https://github.com/el-j/encoderCraft/issues/363).
+
+#### Objective & Context
+Keep `encoderCraft` aligned with the upstream ArtCraft (`storytold/craft-libs`) consolidation and sibling-app conventions across FilmCraft, SoundCraft, and PhotoCraft: eliminate deleted sibling-app dependencies so `Cargo.lock` converges cleanly, adopt shared ArtCraft infrastructure (`craft-mcp-server`, `craft-jsonrpc`, `craft-docpath`, `craft-update`), and match CI/profile rules.
+
+#### Deliverables & Sub-Tasks:
+1. [x] **M53.1: Deleted Sibling Audio/Image Crate Migration & Unified `craft-libs` Pin ([#360](https://github.com/el-j/encoderCraft/issues/360))** — Migrated `filmcraft-aac`, `filmcraft-opus`, `effectcraft-opusenc`, `soundcraft-audio-io`, `soundcraft-dsp`, and `photocraft-codecs` onto `craft-audio`, `craft-audio-dsp`, and `craft-image-codecs`, pinned all workspace `craft-libs` entries to `fab45709`, and added `symphonia-bundle-flac` (`overflow-checks = false`) and `craft-video` (`opt-level = 3`) dev-profile overrides.
+2. [x] **M53.2: Migrate `designcraft` & `texturecraft` Bridges to `craft-libs` ([#361](https://github.com/el-j/encoderCraft/issues/361))** — Replaced `designcraft-textimport` with `craft-docx` + `craft-wordmodel` (`crates/pipeline/src/document.rs`) and `texturecraft-formats`/`texturecraft-geom` with `craft-mesh` (`stl`, `obj`, `ply`, `gltf`, `fbx`, `dae`, `abc`), `craft-usd`, and `craft-zip` (`crates/pipeline/src/pipeline.rs`), eliminating `designcraft`, `texturecraft`, and duplicate `craft-libs#92d392cf` from `Cargo.lock`.
+3. [x] **M53.3: Adopt Shared ArtCraft App Infrastructure ([#362](https://github.com/el-j/encoderCraft/issues/362))** — Integrated `craft-mcp-server` in `crates/mcp`, bounded `craft-jsonrpc` request reading in `crates/ipc`, `craft-docpath` stored-path classification in `crates/core`, and `craft-update` (`Updater` + `CheckResultDialog`) in `crates/ui-egui`.
+4. [x] **M53.4: GitHub Workflows & Workspace Hygiene Parity ([#363](https://github.com/el-j/encoderCraft/issues/363))** — Added `.github/workflows/house-rules.yml` with the `craft-agents` rules block in `AGENTS.md`, enabled `monochrome_emoji_fonts` and complete `storytold/egui.git` workspace patches, and synchronized `craft-fonts-ref` across `.github/workflows/{ci,release}.yml`.
 
 ---
 

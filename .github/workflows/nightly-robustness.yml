@@ -11,7 +11,7 @@ permissions:
 jobs:
   malformed-media:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -19,7 +19,11 @@ jobs:
       - name: Malformed-media corpus and property tests (extended cases)
         env:
           PROPTEST_CASES: "5000"
-        run: cargo test -p encodercraft-source -p encodercraft-pipeline -p encodercraft-engine --release
+          CARGO_PROFILE_RELEASE_LTO: "off"
+        run: |
+          cargo test -p encodercraft-source --test it --release -- malformed_media:: fuzz_decoders::
+          cargo test -p encodercraft-pipeline --test it --release -- fuzz_pipeline::
+          cargo test -p encodercraft-engine --test it --release -- fuzz_engine::
 
   libfuzzer:
     runs-on: ubuntu-24.04

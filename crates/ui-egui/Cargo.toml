@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 encodercraft-core = { workspace = true }
 encodercraft-platform = { workspace = true }
+craft-platform = { workspace = true }
+craft-ipc = { workspace = true }
 encodercraft-geom = { workspace = true }
 encodercraft-color = { workspace = true }
 encodercraft-demux = { workspace = true }
@@ -24,20 +26,31 @@ encodercraft-image-codecs = { workspace = true }
 encodercraft-audio-dsp = { workspace = true }
 encodercraft-source = { workspace = true }
 encodercraft-watch = { workspace = true }
-filmcraft-scopes = { workspace = true }
+craft-scopes = { workspace = true }
 craft-ui = { workspace = true }
+craft-behavior = { workspace = true }
+craft-host = { workspace = true }
+craft-update = { workspace = true }
 craft-keymap = { workspace = true }
 craft-window = { workspace = true }
 craft-menu = { workspace = true }
+craft-theme = { workspace = true }
+craft-i18n = { workspace = true }
 craft-audio = { workspace = true }
 craft-mesh = { workspace = true }
 craft-svg = { workspace = true }
-egui = { workspace = true, features = ["default_fonts"] }
+craft-control-protocol = { workspace = true }
+craft-mcp-server = { workspace = true }
+egui = { workspace = true }
 chrono = { workspace = true }
-rfd = { workspace = true }
+craft-dialogs = { workspace = true }
+raw-window-handle = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[build-dependencies]
+craft-fonts-build = { workspace = true }

@@ -12,7 +12,7 @@ pub const SHUTDOWN_COUNTDOWN_SECS: u64 = 60;
 /// Counts finished jobs against the total, e.g. `"2 of 5 items processed"`.
 pub fn processed_counter(jobs: &[QueuedJob]) -> String {
     let done = jobs.iter().filter(|j| matches!(j.status, JobStatus::Completed | JobStatus::Failed(_))).count();
-    format!("{done} of {} items processed", jobs.len())
+    crate::i18n::fill("{done} of {total} items processed", &[("done", &done.to_string()), ("total", &jobs.len().to_string())])
 }
 
 /// True when the queue has work and every job has finished (completed or failed).

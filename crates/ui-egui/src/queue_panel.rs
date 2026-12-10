@@ -6,6 +6,8 @@ use egui::{RichText, Ui};
 use encodercraft_core::{ContainerType, CraftJobSpec, JobPriority, JobStatus, SourceDescriptor};
 use encodercraft_engine::{QueueManager, QueuedJob, cmd::CommandRegistry};
 
+use crate::file_dialogs::{self, FileDialog, first};
+use crate::i18n::tl;
 use crate::icons;
 use crate::theme::Tokens;
 
@@ -98,6 +100,22 @@ impl Default for QueueColumnSettings {
     }
 }
 
+/// Asks where an identified output target goes; the chosen path updates only that target's path on a later frame.
+fn ask_output_path(file_name: &str, job_id: String, target_id: String) {
+    let owner = file_dialogs::Owner::of(("output path", &job_id, &target_id));
+    file_dialogs::ask_for(owner, FileDialog::save().file_name(file_name), move |app, paths| {
+        if let Some(new_path) = first(paths) {
+            execute_queue_command(
+                &mut app.queue_state,
+                &app.engine_commands,
+                &app.queue_mgr,
+                "queue.update_output_target_path",
+                serde_json::json!({ "jobId": job_id, "targetId": target_id, "outputPath": new_path }),
+            );
+        }
+    });
+}
+
 fn execute_queue_command(
     state: &mut QueuePanelState,
     commands: &CommandRegistry,
@@ -108,7 +126,8 @@ fn execute_queue_command(
     match commands.dispatch(queue_mgr, command_id, params) {
         Ok(result) => Some(result),
         Err(error) => {
-            state.status_message = Some(format!("Command '{command_id}' failed: {error}"));
+            state.status_message =
+                Some(crate::i18n::fill("Command '{command}' failed: {error}", &[("command", command_id), ("error", &error.to_string())]));
             None
         }
     }
@@ -131,7 +150,7 @@ fn execute_app_queue_command_with_params(
     params: serde_json::Value,
 ) -> Option<serde_json::Value> {
     let Some(info) = command.info() else {
-        state.status_message = Some(format!("Application command {command:?} is not registered."));
+        state.status_message = Some(crate::i18n::fill("Application command {command} is not registered.", &[("command", &format!("{command:?}"))]));
         return None;
     };
     execute_command_info(state, commands, queue_mgr, info, params)
@@ -145,11 +164,11 @@ fn prepare_app_job_spec(
     params: serde_json::Value,
 ) -> Option<CraftJobSpec> {
     let Some(info) = command.info() else {
-        state.status_message = Some(format!("Application command {command:?} is not registered."));
+        state.status_message = Some(crate::i18n::fill("Application command {command} is not registered.", &[("command", &format!("{command:?}"))]));
         return None;
     };
     let Some(engine_id) = info.engine_id else {
-        state.status_message = Some(format!("Command '{}' has no engine binding.", info.id));
+        state.status_message = Some(crate::i18n::fill("Command '{command}' has no engine binding.", &[("command", info.id)]));
         return None;
     };
     prepare_job_spec(state, commands, queue_mgr, engine_id, params)
@@ -163,7 +182,7 @@ fn execute_command_info(
     params: serde_json::Value,
 ) -> Option<serde_json::Value> {
     let Some(engine_id) = info.engine_id else {
-        state.status_message = Some(format!("Command '{}' has no engine binding.", info.id));
+        state.status_message = Some(crate::i18n::fill("Command '{command}' has no engine binding.", &[("command", info.id)]));
         return None;
     };
     execute_queue_command(state, commands, queue_mgr, engine_id, params)
@@ -180,7 +199,10 @@ fn prepare_job_spec(
     match serde_json::from_value(result) {
         Ok(spec) => Some(spec),
         Err(error) => {
-            state.status_message = Some(format!("Command '{command_id}' returned an invalid job specification: {error}"));
+            state.status_message = Some(crate::i18n::fill(
+                "Command '{command}' returned an invalid job specification: {error}",
+                &[("command", command_id), ("error", &error.to_string())],
+            ));
             None
         }
     }
@@ -717,8 +739,8 @@ fn candidate_presets_for_container(c: ContainerType) -> Vec<&'static str> {
 /// Helper to get the display name of a job source.
 pub fn job_source_name(job: &QueuedJob) -> String {
     match &job.spec.source {
-        SourceDescriptor::File { path, .. } => path.file_name().and_then(|s| s.to_str()).unwrap_or("File").to_string(),
-        SourceDescriptor::StitchedClips { .. } => "Stitched Sequence".to_string(),
+        SourceDescriptor::File { path, .. } => path.file_name().and_then(|s| s.to_str()).unwrap_or(tl!("File")).to_string(),
+        SourceDescriptor::StitchedClips { .. } => tl!("Stitched Sequence").to_string(),
         SourceDescriptor::Pipe { endpoint, .. } => endpoint.clone(),
         SourceDescriptor::ProjectReference { composition_id, .. } => composition_id.clone(),
     }
@@ -735,10 +757,10 @@ fn trim_display(source: &SourceDescriptor) -> (String, String) {
         return match (start_tick, duration_ticks) {
             (Some(s), Some(d)) if *d > 0 => {
                 let end = s.saturating_add(*d);
-                (format!("F{s} – F{end}"), format!("{d} frames"))
+                (format!("F{s} – F{end}"), crate::i18n::plural(u64::try_from(*d).unwrap_or(0), "{n} frame", "{n} frames"))
             }
-            (Some(s), None) => (format!("From F{s}"), "—".into()),
-            (None, Some(d)) if *d > 0 => (format!("0 – F{d}"), format!("{d} frames")),
+            (Some(s), None) => (crate::i18n::fill("From F{frame}", &[("frame", &s.to_string())]), "—".into()),
+            (None, Some(d)) if *d > 0 => (format!("0 – F{d}"), crate::i18n::plural(u64::try_from(*d).unwrap_or(0), "{n} frame", "{n} frames")),
             _ => ("Full source".into(), "—".into()),
         };
     };
@@ -747,7 +769,7 @@ fn trim_display(source: &SourceDescriptor) -> (String, String) {
     let start_time = format_ticks(start, *timebase);
     let Some(duration) = duration_ticks else {
         return match start_time {
-            Some(start_time) => (format!("In {start_time}"), "—".into()),
+            Some(start_time) => (crate::i18n::fill("In {time}", &[("time", &start_time.to_string())]), "—".into()),
             None => ("Full source".into(), "—".into()),
         };
     };
@@ -853,7 +875,7 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
         &state.column_settings,
     );
 
-    ui.vertical(|ui| {
+    crate::theme::vertical(ui, |ui| {
         if let Some(message) = &state.status_message {
             ui.label(RichText::new(message).small().color(tokens.status_failed));
         }
@@ -865,13 +887,16 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                 ui.horizontal(|ui| {
                     icons::icon_label(ui, icons::Icon::Info, 14.0, warning);
                     ui.label(
-                        RichText::new(format!("Destination Collision: {} output path(s) will overwrite each other!", collisions.len()))
-                            .small()
-                            .color(warning),
+                        RichText::new(crate::i18n::fill(
+                            "Destination Collision: {count} output path(s) will overwrite each other!",
+                            &[("count", &collisions.len().to_string())],
+                        ))
+                        .small()
+                        .color(warning),
                     );
                     if ui
-                        .small_button("Auto-Rename Collisions")
-                        .on_hover_text("Automatically append unique increment counters (_1, _2) to colliding destinations")
+                        .small_button(tl!("Auto-Rename Collisions"))
+                        .on_hover_text(tl!("Automatically append unique increment counters (_1, _2) to colliding destinations"))
                         .clicked()
                     {
                         let mut reserved: Vec<_> =
@@ -903,16 +928,20 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                         }
                         state.confirm_collision_start = false;
                     }
-                    if ui.small_button("Proceed Anyway").on_hover_text("Start the queue knowing these outputs will overwrite each other").clicked() {
+                    if ui
+                        .small_button(tl!("Proceed Anyway"))
+                        .on_hover_text(tl!("Start the queue knowing these outputs will overwrite each other"))
+                        .clicked()
+                    {
                         state.confirm_collision_start = false;
                         execute_app_queue_command(state, commands, queue_mgr, crate::commands::AppCommand::StartQueue);
                     }
-                    if state.confirm_collision_start && ui.small_button("Cancel").clicked() {
+                    if state.confirm_collision_start && ui.small_button(tl!("Cancel")).clicked() {
                         state.confirm_collision_start = false;
                     }
                 });
                 if state.confirm_collision_start {
-                    ui.label(RichText::new("Confirm starting with duplicate destinations?").small().color(warning));
+                    ui.label(RichText::new(tl!("Confirm starting with duplicate destinations?")).small().color(warning));
                 }
             });
             ui.add_space(2.0);
@@ -928,18 +957,18 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
 
         ui.horizontal(|ui| {
             // Left icon buttons
-            let add_btn = icons::button(ui, icons::Icon::Plus, 20.0, false, tokens, "Add Media Files... (Cmd+I)");
+            let add_btn = icons::button(ui, icons::Icon::Plus, 20.0, false, tokens, tl!("Add Media Files… (Cmd+I)"));
             if add_btn.clicked() {
                 *on_add_media = true;
             }
 
-            let add_folder_btn = icons::button(ui, icons::Icon::Folder, 20.0, false, tokens, "Add Entire Folder to Queue... (Cmd+Shift+I)");
+            let add_folder_btn = icons::button(ui, icons::Icon::Folder, 20.0, false, tokens, tl!("Add Entire Folder to Queue… (Cmd+Shift+I)"));
             if add_folder_btn.clicked() {
                 *on_add_folder = true;
             }
 
             ui.add_enabled_ui(has_selection, |ui| {
-                let remove_btn = icons::button(ui, icons::Icon::Trash, 20.0, false, tokens, "Remove selected job(s) (Delete)");
+                let remove_btn = icons::button(ui, icons::Icon::Trash, 20.0, false, tokens, tl!("Remove selected job(s) (Delete)"));
                 if remove_btn.clicked() {
                     let ids = state.selected_ids_list();
                     for id in ids {
@@ -954,7 +983,7 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                     state.clear_selection();
                 }
 
-                let dup_btn = icons::button(ui, icons::Icon::Duplicate, 20.0, false, tokens, "Duplicate selected job(s) (Cmd+D)");
+                let dup_btn = icons::button(ui, icons::Icon::Duplicate, 20.0, false, tokens, tl!("Duplicate selected job(s) (Cmd+D)"));
                 if dup_btn.clicked() {
                     let ids = state.selected_ids_list();
                     for id in ids {
@@ -970,7 +999,7 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                     }
                 }
 
-                let settings_btn = icons::button(ui, icons::Icon::Gear, 20.0, false, tokens, "Export Settings... (Cmd+E)");
+                let settings_btn = icons::button(ui, icons::Icon::Gear, 20.0, false, tokens, tl!("Export Settings… (Cmd+E)"));
                 if settings_btn.clicked()
                     && let Some(ref id) = state.selected_job_id
                 {
@@ -983,7 +1012,7 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                     );
                 }
 
-                let add_target_btn = icons::button(ui, icons::Icon::Sliders, 20.0, false, tokens, "Add output target to selected job(s)");
+                let add_target_btn = icons::button(ui, icons::Icon::Sliders, 20.0, false, tokens, tl!("Add output target to selected job(s)"));
                 if add_target_btn.clicked() {
                     for id in state.selected_ids_list() {
                         if let Some(updated_spec) = prepare_app_job_spec(
@@ -999,7 +1028,7 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                     }
                 }
 
-                let reset_btn = icons::button(ui, icons::Icon::Reset, 20.0, false, tokens, "Reset selected job(s) back to Ready");
+                let reset_btn = icons::button(ui, icons::Icon::Reset, 20.0, false, tokens, tl!("Reset selected job(s) back to Ready"));
                 if reset_btn.clicked() {
                     for id in state.selected_ids_list() {
                         execute_app_queue_command_with_params(
@@ -1015,12 +1044,12 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
 
             let has_completed = jobs.iter().any(|j| j.status == JobStatus::Completed);
             ui.add_enabled_ui(has_completed, |ui| {
-                if ui.button("Clear Finished").on_hover_text("Remove finished jobs from queue").clicked() {
+                if ui.button(tl!("Clear Finished")).on_hover_text(tl!("Remove finished jobs from queue")).clicked() {
                     execute_app_queue_command(state, commands, queue_mgr, crate::commands::AppCommand::ClearFinished);
                 }
             });
 
-            let log_btn = icons::button(ui, icons::Icon::Clock, 20.0, false, tokens, "Open Encoding Activity Log (Cmd+L)");
+            let log_btn = icons::button(ui, icons::Icon::Clock, 20.0, false, tokens, tl!("Open Encoding Activity Log (Cmd+L)"));
             if log_btn.clicked() && execute_app_queue_command(state, commands, queue_mgr, crate::commands::AppCommand::ShowLog).is_some() {
                 *on_open_log = true;
             }
@@ -1028,7 +1057,8 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
             // Right Toolbar: Processed Counter, Stop, Start Queue (prominent green play glyph)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_enabled_ui(can_start, |ui| {
-                    let start_btn = icons::button_tinted(ui, icons::Icon::Play, 22.0, false, tokens.status_completed, tokens, "Start Queue (Enter)");
+                    let start_btn =
+                        icons::button_tinted(ui, icons::Icon::Play, 22.0, false, tokens.status_completed, tokens, tl!("Start Queue (Enter)"));
                     if start_btn.clicked() {
                         if !collisions.is_empty() {
                             state.confirm_collision_start = true;
@@ -1039,14 +1069,14 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                 });
 
                 ui.add_enabled_ui(crate::commands::AppCommand::StopQueue.enabled(&command_state), |ui| {
-                    let stop_btn = icons::button(ui, icons::Icon::Stop, 20.0, false, tokens, "Stop batch queue (Esc)");
+                    let stop_btn = icons::button(ui, icons::Icon::Stop, 20.0, false, tokens, tl!("Stop batch queue (Esc)"));
                     if stop_btn.clicked() {
                         execute_app_queue_command(state, commands, queue_mgr, crate::commands::AppCommand::StopQueue);
                     }
                 });
 
                 ui.add_enabled_ui(crate::commands::AppCommand::PauseQueue.enabled(&command_state), |ui| {
-                    let pause_btn = icons::button(ui, icons::Icon::Pause, 20.0, false, tokens, "Pause active encode");
+                    let pause_btn = icons::button(ui, icons::Icon::Pause, 20.0, false, tokens, tl!("Pause active encode"));
                     if pause_btn.clicked() {
                         execute_app_queue_command(state, commands, queue_mgr, crate::commands::AppCommand::PauseQueue);
                     }
@@ -1069,9 +1099,10 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
         if jobs.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(32.0);
-                ui.label(RichText::new("The transcode queue is empty.").color(tokens.text_dim));
+                ui.label(RichText::new(tl!("The transcode queue is empty.")).color(tokens.text_dim));
                 ui.label(
-                    RichText::new("Drag and drop media files, use File > Add Media Files..., or pick from Presets to begin.").color(tokens.text_dim),
+                    RichText::new(tl!("Drag and drop media files, use File > Add Media Files…, or pick from Presets to begin."))
+                        .color(tokens.text_dim),
                 );
             });
         } else {
@@ -1109,8 +1140,8 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
         ui.add_space(tokens.toolbar_gap);
         ui.separator();
         ui.horizontal(|ui| {
-            ui.checkbox(auto_shutdown, "Auto Computer Shutdown")
-                .on_hover_text("Shut the computer down 60 seconds after the queue finishes; you can cancel the countdown");
+            ui.checkbox(auto_shutdown, tl!("Auto Computer Shutdown"))
+                .on_hover_text(tl!("Shut the computer down 60 seconds after the queue finishes; you can cancel the countdown"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let renderers = crate::queue_footer::available_renderers();
                 if selected_renderer.is_empty() || !renderers.iter().any(|r| r == selected_renderer) {
@@ -1124,7 +1155,7 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
                         }
                     }
                 });
-                ui.label(RichText::new("Renderer:").small().color(tokens.text_dim));
+                ui.label(RichText::new(tl!("Renderer:")).small().color(tokens.text_dim));
             });
         });
     });
@@ -1152,11 +1183,11 @@ fn render_column_cell<R: Default>(ui: &mut Ui, width: f32, height: f32, add_cont
 }
 
 fn column_picker_contents(ui: &mut Ui, visible_columns: &mut Vec<String>) {
-    ui.label(RichText::new("Queue Columns").strong());
+    ui.label(RichText::new(tl!("Queue Columns")).strong());
     ui.separator();
     for (id, label) in QUEUE_COLUMNS {
         let mut shown = queue_column_visible(visible_columns, id);
-        if ui.checkbox(&mut shown, label).changed() {
+        if ui.checkbox(&mut shown, tl!(label)).changed() {
             if shown {
                 if !queue_column_visible(visible_columns, id) {
                     visible_columns.push(id.to_owned());
@@ -1167,7 +1198,7 @@ fn column_picker_contents(ui: &mut Ui, visible_columns: &mut Vec<String>) {
         }
     }
     ui.separator();
-    if ui.button("Reset to Default Columns").clicked() {
+    if ui.button(tl!("Reset to Default Columns")).clicked() {
         *visible_columns = ["source", "inOut", "trimmedLength", "format", "preset", "output", "status"].map(str::to_owned).to_vec();
     }
 }
@@ -1207,7 +1238,7 @@ fn render_table_header(ui: &mut Ui, state: &mut QueuePanelState, tokens: &Tokens
         ui.horizontal(|ui| {
             // Source Column (expands or user-resized)
             let mut src_w = cols.src;
-            let src_label = format!("Source Name{}", sort_indicator(state, QueueSortColumn::Source));
+            let src_label = format!("{}{}", tl!("Source Name"), sort_indicator(state, QueueSortColumn::Source));
             let src_clicked = render_resizable_column_header(ui, "source", &mut src_w, tokens, |ui, w| {
                 ui.add_sized([(w - 6.0).max(10.0), 18.0], egui::Button::new(RichText::new(&src_label).strong().small()).frame(false)).clicked()
             });
@@ -1219,14 +1250,14 @@ fn render_table_header(ui: &mut Ui, state: &mut QueuePanelState, tokens: &Tokens
             }
 
             render_resizable_column_header(ui, "in_out", &mut state.column_settings.in_out, tokens, |ui, _| {
-                ui.label(RichText::new("In/Out Range").strong().small());
+                ui.label(RichText::new(tl!("In/Out Range")).strong().small());
             });
             render_resizable_column_header(ui, "trimmed_length", &mut state.column_settings.trimmed_length, tokens, |ui, _| {
-                ui.label(RichText::new("Trimmed Length").strong().small());
+                ui.label(RichText::new(tl!("Trimmed Length")).strong().small());
             });
 
             // Format Column
-            let fmt_label = format!("Format{}", sort_indicator(state, QueueSortColumn::Format));
+            let fmt_label = format!("{}{}", tl!("Format"), sort_indicator(state, QueueSortColumn::Format));
             let fmt_clicked = render_resizable_column_header(ui, "format", &mut state.column_settings.format, tokens, |ui, w| {
                 ui.add_sized([(w - 6.0).max(10.0), 18.0], egui::Button::new(RichText::new(&fmt_label).strong().small()).frame(false)).clicked()
             });
@@ -1235,7 +1266,7 @@ fn render_table_header(ui: &mut Ui, state: &mut QueuePanelState, tokens: &Tokens
             }
 
             // Preset Column
-            let pre_label = format!("Preset{}", sort_indicator(state, QueueSortColumn::Preset));
+            let pre_label = format!("{}{}", tl!("Preset"), sort_indicator(state, QueueSortColumn::Preset));
             let pre_clicked = render_resizable_column_header(ui, "preset", &mut state.column_settings.preset, tokens, |ui, w| {
                 ui.add_sized([(w - 6.0).max(10.0), 18.0], egui::Button::new(RichText::new(&pre_label).strong().small()).frame(false)).clicked()
             });
@@ -1244,7 +1275,7 @@ fn render_table_header(ui: &mut Ui, state: &mut QueuePanelState, tokens: &Tokens
             }
 
             // Output File Column
-            let out_label = format!("Output File{}", sort_indicator(state, QueueSortColumn::Output));
+            let out_label = format!("{}{}", tl!("Output File"), sort_indicator(state, QueueSortColumn::Output));
             let out_clicked = render_resizable_column_header(ui, "output", &mut state.column_settings.output, tokens, |ui, w| {
                 ui.add_sized([(w - 6.0).max(10.0), 18.0], egui::Button::new(RichText::new(&out_label).strong().small()).frame(false)).clicked()
             });
@@ -1253,7 +1284,7 @@ fn render_table_header(ui: &mut Ui, state: &mut QueuePanelState, tokens: &Tokens
             }
 
             // Status Column
-            let st_label = format!("Status{}", sort_indicator(state, QueueSortColumn::Status));
+            let st_label = format!("{}{}", tl!("Status"), sort_indicator(state, QueueSortColumn::Status));
             let st_clicked = render_resizable_column_header(ui, "status", &mut state.column_settings.status, tokens, |ui, w| {
                 ui.add_sized([(w - 6.0).max(10.0), 18.0], egui::Button::new(RichText::new(&st_label).strong().small()).frame(false)).clicked()
             });
@@ -1262,20 +1293,20 @@ fn render_table_header(ui: &mut Ui, state: &mut QueuePanelState, tokens: &Tokens
             }
 
             render_resizable_column_header(ui, "eta", &mut state.column_settings.eta, tokens, |ui, _| {
-                ui.label(RichText::new("ETA").strong().small());
+                ui.label(RichText::new(tl!("ETA")).strong().small());
             });
             render_resizable_column_header(ui, "video_codec", &mut state.column_settings.video_codec, tokens, |ui, _| {
-                ui.label(RichText::new("Video Codec").strong().small());
+                ui.label(RichText::new(tl!("Video Codec")).strong().small());
             });
             render_resizable_column_header(ui, "audio_channels", &mut state.column_settings.audio_channels, tokens, |ui, _| {
-                ui.label(RichText::new("Audio Channels").strong().small());
+                ui.label(RichText::new(tl!("Audio Channels")).strong().small());
             });
             render_resizable_column_header(ui, "bitrate", &mut state.column_settings.bitrate, tokens, |ui, _| {
-                ui.label(RichText::new("Target Bitrate").strong().small());
+                ui.label(RichText::new(tl!("Target Bitrate")).strong().small());
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(RichText::new("⚙ Columns ▾").small(), |ui| {
+                ui.menu_button(RichText::new(tl!("⚙ Columns ▾")).small(), |ui| {
                     column_picker_contents(ui, visible_columns);
                 });
             });
@@ -1331,7 +1362,7 @@ fn render_grouped_job_row(
             render_column_cell(ui, cols.src, tokens.row_height, |ui| {
                 // Expand / Collapse Chevron
                 let arrow_icon = if is_expanded { icons::Icon::ChevronDown } else { icons::Icon::ChevronRight };
-                if icons::button(ui, arrow_icon, 16.0, false, tokens, "Toggle output targets").clicked() {
+                if icons::button(ui, arrow_icon, 16.0, false, tokens, tl!("Toggle output targets")).clicked() {
                     if is_expanded {
                         state.expanded_jobs.remove(&job_id);
                     } else {
@@ -1354,8 +1385,12 @@ fn render_grouped_job_row(
                 // In/Out Trim Chip (visible even if In/Out columns are hidden)
                 let (source_trim_range, source_trim_dur) = trim_display(&job.spec.source);
                 if source_trim_range != "Full source" && source_trim_range != "—" {
-                    ui.label(RichText::new(format!("✂ {source_trim_range}")).small().color(tokens.accent_primary))
-                        .on_hover_text(format!("In/Out Range: {source_trim_range}\nTrimmed Duration: {source_trim_dur}"));
+                    ui.label(RichText::new(format!("✂ {}", tl!(&source_trim_range))).small().color(tokens.accent_primary)).on_hover_text(
+                        crate::i18n::fill(
+                            "In/Out Range: {range}\nTrimmed Duration: {duration}",
+                            &[("range", tl!(&source_trim_range)), ("duration", &source_trim_dur)],
+                        ),
+                    );
                 }
 
                 // Source Name
@@ -1392,7 +1427,7 @@ fn render_grouped_job_row(
             let has_trim = in_out_range != "Full source" && in_out_range != "—";
             let trim_color = if has_trim { tokens.accent_primary } else { tokens.text_dim };
             render_column_cell(ui, cols.in_out, tokens.row_height, |ui| {
-                ui.label(RichText::new(&in_out_range).small().color(trim_color));
+                ui.label(RichText::new(tl!(&in_out_range)).small().color(trim_color));
             });
             render_column_cell(ui, cols.trimmed_length, tokens.row_height, |ui| {
                 ui.label(RichText::new(&trimmed_length).small().color(trim_color));
@@ -1405,7 +1440,7 @@ fn render_grouped_job_row(
                         let candidate_containers = candidate_containers_for_job(job);
                         let mut current_container = t.container;
                         let combo_text =
-                            candidate_containers.iter().find(|(c, _, _)| *c == current_container).map(|(_, name, _)| *name).unwrap_or("Custom");
+                            candidate_containers.iter().find(|(c, _, _)| *c == current_container).map(|(_, name, _)| *name).unwrap_or(tl!("Custom"));
                         let _combo = egui::ComboBox::from_id_salt(format!("summary_fmt_{job_id}"))
                             .selected_text(RichText::new(combo_text).small())
                             .width(cols.format - 12.0)
@@ -1450,7 +1485,11 @@ fn render_grouped_job_row(
                         }
                     }
                 } else {
-                    ui.label(RichText::new(format!("({} outputs)", job.spec.targets.len())).small().color(tokens.text_dim));
+                    ui.label(
+                        RichText::new(crate::i18n::fill("({count} outputs)", &[("count", &job.spec.targets.len().to_string())]))
+                            .small()
+                            .color(tokens.text_dim),
+                    );
                 }
             });
 
@@ -1471,7 +1510,7 @@ fn render_grouped_job_row(
                                     }
                                 }
                                 ui.separator();
-                                if ui.button("Custom Export Settings... (Cmd+E)").clicked() {
+                                if ui.button(tl!("Custom Export Settings… (Cmd+E)")).clicked() {
                                     *on_inspect_job = Some(job.spec.clone());
                                 }
                             });
@@ -1500,7 +1539,7 @@ fn render_grouped_job_row(
                         }
                     }
                 } else {
-                    ui.label(RichText::new("(multiple presets)").small().color(tokens.text_dim));
+                    ui.label(RichText::new(tl!("(multiple presets)")).small().color(tokens.text_dim));
                 }
             });
 
@@ -1515,25 +1554,19 @@ fn render_grouped_job_row(
                             .link(RichText::new(middle_truncate(path_str, 24)).color(link_color))
                             .on_hover_text(t.output_path.display().to_string());
                         if is_colliding {
-                            ui.label(RichText::new("⚠ Duplicate").small().color(tokens.status_failed))
-                                .on_hover_text("Warning: this output path is shared by another job and will be overwritten!");
+                            ui.label(RichText::new(tl!("⚠ Duplicate")).small().color(tokens.status_failed))
+                                .on_hover_text(tl!("Warning: this output path is shared by another job and will be overwritten!"));
                         }
-                        if out_link.clicked()
-                            && let Some(new_path) = rfd::FileDialog::new().set_file_name(path_str).save_file()
-                        {
-                            let mut updated = t.clone();
-                            updated.output_path = new_path;
-                            execute_queue_command(
-                                state,
-                                commands,
-                                queue_mgr,
-                                "queue.update_output_target",
-                                serde_json::json!({ "jobId": job_id, "targetIndex": 0, "target": updated }),
-                            );
+                        if out_link.clicked() {
+                            ask_output_path(path_str, job_id.clone(), t.target_id.clone());
                         }
                     }
                 } else {
-                    ui.label(RichText::new(format!("({} destination files)", job.spec.targets.len())).small().color(tokens.text_dim));
+                    ui.label(
+                        RichText::new(crate::i18n::fill("({count} destination files)", &[("count", &job.spec.targets.len().to_string())]))
+                            .small()
+                            .color(tokens.text_dim),
+                    );
                 }
             });
 
@@ -1552,7 +1585,9 @@ fn render_grouped_job_row(
             let first_target = job.spec.targets.first();
             render_column_cell(ui, cols.video_codec, tokens.row_height, |ui| {
                 ui.label(
-                    RichText::new(first_target.and_then(|target| target.video.codec.as_deref()).unwrap_or("Auto")).small().color(tokens.text_dim),
+                    RichText::new(first_target.and_then(|target| target.video.codec.as_deref()).unwrap_or(tl!("Auto")))
+                        .small()
+                        .color(tokens.text_dim),
                 );
             });
             render_column_cell(ui, cols.audio_channels, tokens.row_height, |ui| {
@@ -1578,9 +1613,14 @@ fn render_grouped_job_row(
                     // Child Indent / Bullet Column
                     render_column_cell(ui, cols.src, tokens.row_height, |ui| {
                         ui.add_space(20.0);
-                        ui.label(RichText::new(format!("↳ Target #{}", idx + 1)).small().color(tokens.text_dim));
+                        ui.label(
+                            RichText::new(crate::i18n::fill("↳ Target #{number}", &[("number", &(idx + 1).to_string())]))
+                                .small()
+                                .color(tokens.text_dim),
+                        );
 
-                        if job.spec.targets.len() > 1 && icons::button(ui, icons::Icon::Trash, 14.0, false, tokens, "Remove output target").clicked()
+                        if job.spec.targets.len() > 1
+                            && icons::button(ui, icons::Icon::Trash, 14.0, false, tokens, tl!("Remove output target")).clicked()
                         {
                             execute_queue_command(
                                 state,
@@ -1590,7 +1630,7 @@ fn render_grouped_job_row(
                                 serde_json::json!({ "jobId": job_id, "targetIndex": idx }),
                             );
                         }
-                        if icons::button(ui, icons::Icon::Duplicate, 14.0, false, tokens, "Duplicate output target").clicked() {
+                        if icons::button(ui, icons::Icon::Duplicate, 14.0, false, tokens, tl!("Duplicate output target")).clicked() {
                             execute_queue_command(
                                 state,
                                 commands,
@@ -1603,13 +1643,22 @@ fn render_grouped_job_row(
 
                     render_column_cell(ui, cols.in_out, tokens.row_height, |ui| {
                         if let Some((first, last)) = target.selection.pages {
-                            ui.label(RichText::new(format!("Pages {first}–{last}")).small().color(tokens.accent_primary));
+                            ui.label(
+                                RichText::new(crate::i18n::fill(
+                                    "Pages {first}–{last}",
+                                    &[("first", &first.to_string()), ("last", &last.to_string())],
+                                ))
+                                .small()
+                                .color(tokens.accent_primary),
+                            );
                         }
                     });
                     render_column_cell(ui, cols.trimmed_length, tokens.row_height, |ui| {
                         if let Some((first, last)) = target.selection.pages {
                             let count = last.saturating_sub(first).saturating_add(1);
-                            ui.label(RichText::new(format!("{count} pages")).small().color(tokens.accent_primary));
+                            ui.label(
+                                RichText::new(crate::i18n::plural(u64::from(count), "{n} page", "{n} pages")).small().color(tokens.accent_primary),
+                            );
                         }
                     });
 
@@ -1618,7 +1667,7 @@ fn render_grouped_job_row(
                         let candidate_containers = candidate_containers_for_job(job);
                         let mut current_container = target.container;
                         let combo_text =
-                            candidate_containers.iter().find(|(c, _, _)| *c == current_container).map(|(_, name, _)| *name).unwrap_or("Custom");
+                            candidate_containers.iter().find(|(c, _, _)| *c == current_container).map(|(_, name, _)| *name).unwrap_or(tl!("Custom"));
                         let _combo = egui::ComboBox::from_id_salt(format!("target_fmt_{job_id}_{idx}"))
                             .selected_text(RichText::new(combo_text).small())
                             .width(cols.format - 12.0)
@@ -1669,7 +1718,7 @@ fn render_grouped_job_row(
                         let is_menu_open = state.active_preset_menu == Some((job_id.clone(), idx));
                         let pre_btn = ui
                             .link(RichText::new(middle_truncate(&target.preset_name, 22)).color(tokens.accent_primary))
-                            .on_hover_text("Click to choose preset; double-click for settings");
+                            .on_hover_text(tl!("Click to choose preset; double-click for settings"));
                         if pre_btn.clicked() {
                             state.active_preset_menu = if is_menu_open { None } else { Some((job_id.clone(), idx)) };
                         }
@@ -1715,7 +1764,7 @@ fn render_grouped_job_row(
                                     }
                                 }
                                 ui.separator();
-                                if ui.button("Custom Export Settings...").clicked() {
+                                if ui.button(tl!("Custom Export Settings…")).clicked() {
                                     if let Some(spec) = prepare_app_job_spec(
                                         state,
                                         commands,
@@ -1740,25 +1789,15 @@ fn render_grouped_job_row(
                             .link(RichText::new(middle_truncate(path_str, 24)).color(link_color))
                             .on_hover_text(target.output_path.display().to_string());
                         if is_colliding {
-                            ui.label(RichText::new("⚠ Duplicate").small().color(tokens.status_failed))
-                                .on_hover_text("Warning: this output path is shared by another job and will be overwritten!");
+                            ui.label(RichText::new(tl!("⚠ Duplicate")).small().color(tokens.status_failed))
+                                .on_hover_text(tl!("Warning: this output path is shared by another job and will be overwritten!"));
                         }
-                        if out_link.clicked()
-                            && let Some(new_path) = rfd::FileDialog::new().set_file_name(path_str).save_file()
-                        {
-                            let mut updated = target.clone();
-                            updated.output_path = new_path;
-                            execute_queue_command(
-                                state,
-                                commands,
-                                queue_mgr,
-                                "queue.update_output_target",
-                                serde_json::json!({ "jobId": job_id, "targetIndex": idx, "target": updated }),
-                            );
+                        if out_link.clicked() {
+                            ask_output_path(path_str, job_id.clone(), target.target_id.clone());
                         }
 
                         out_link.context_menu(|ui| {
-                            if ui.button("Reveal in Finder / Explorer").clicked() {
+                            if ui.button(tl!("Reveal in Finder / Explorer")).clicked() {
                                 if let Some(value) = execute_queue_command(
                                     state,
                                     commands,
@@ -1771,7 +1810,7 @@ fn render_grouped_job_row(
                                 }
                                 ui.close();
                             }
-                            if ui.button("Copy Output Path").clicked() {
+                            if ui.button(tl!("Copy Output Path")).clicked() {
                                 if let Some(value) = execute_queue_command(
                                     state,
                                     commands,
@@ -1784,7 +1823,7 @@ fn render_grouped_job_row(
                                 }
                                 ui.close();
                             }
-                            if ui.button("Inspect Settings...").clicked() {
+                            if ui.button(tl!("Inspect Settings…")).clicked() {
                                 if let Some(spec) = prepare_app_job_spec(
                                     state,
                                     commands,
@@ -1805,7 +1844,7 @@ fn render_grouped_job_row(
                     });
                     render_column_cell(ui, cols.eta, tokens.row_height, |_| {});
                     render_column_cell(ui, cols.video_codec, tokens.row_height, |ui| {
-                        ui.label(RichText::new(target.video.codec.as_deref().unwrap_or("Auto")).small().color(tokens.text_dim));
+                        ui.label(RichText::new(target.video.codec.as_deref().unwrap_or(tl!("Auto"))).small().color(tokens.text_dim));
                     });
                     render_column_cell(ui, cols.audio_channels, tokens.row_height, |ui| {
                         let channels =
@@ -1829,13 +1868,20 @@ fn render_grouped_job_row(
                 ui.horizontal(|ui| {
                     render_column_cell(ui, cols.src, tokens.row_height, |ui| {
                         ui.add_space(24.0);
-                        let clip_name = clip.path.file_name().and_then(|s| s.to_str()).unwrap_or("Clip");
-                        ui.label(RichText::new(format!("↳ Clip #{}: {}", c_idx + 1, clip_name)).small().color(tokens.text_dim));
+                        let clip_name = clip.path.file_name().and_then(|s| s.to_str()).unwrap_or(tl!("Clip"));
+                        ui.label(
+                            RichText::new(crate::i18n::fill(
+                                "↳ Clip #{number}: {name}",
+                                &[("number", &(c_idx + 1).to_string()), ("name", clip_name)],
+                            ))
+                            .small()
+                            .color(tokens.text_dim),
+                        );
                     });
                     render_column_cell(ui, cols.in_out, tokens.row_height, |_| {});
                     render_column_cell(ui, cols.trimmed_length, tokens.row_height, |_| {});
                     render_column_cell(ui, cols.format, tokens.row_height, |ui| {
-                        ui.label(RichText::new("Segment").small().color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Segment")).small().color(tokens.text_dim));
                     });
                     render_column_cell(ui, cols.preset, tokens.row_height, |_| {});
                     render_column_cell(ui, cols.output, tokens.row_height, |_| {});
@@ -1864,7 +1910,7 @@ fn render_job_context_menu(
     let job_id = &job.spec.job_id;
     if !state.selected_job_ids.contains(job_id) {
         let Some(index) = all_jobs.iter().position(|candidate| candidate.spec.job_id == *job_id) else {
-            state.status_message = Some(format!("Queue item '{job_id}' is no longer available."));
+            state.status_message = Some(crate::i18n::fill("Queue item '{job}' is no longer available.", &[("job", &job_id.to_string())]));
             return;
         };
         state.select_single(job_id.clone(), index);
@@ -1927,22 +1973,25 @@ fn render_job_context_menu(
                 }
             }
             crate::commands::AppCommand::ExportSettings => {
-                if let Some(value) = execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id }))
-                    && let Some(path) = rfd::FileDialog::new().set_title("Export Job Settings").set_file_name("encodercraft-job.json").save_file()
-                {
-                    let result = serde_json::to_vec_pretty(&value)
-                        .map_err(|error| error.to_string())
-                        .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()));
-                    if let Err(error) = result {
-                        state.status_message = Some(format!("Could not export job settings: {error}"));
-                    } else {
-                        state.status_message = Some(format!("Exported job settings to {}", path.display()));
-                    }
+                if let Some(value) = execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id })) {
+                    let dialog = FileDialog::save().title(tl!("Export Job Settings")).file_name("encodercraft-job.json");
+                    file_dialogs::ask_for(file_dialogs::Owner::of(("export job settings", &job.spec.job_id)), dialog, move |app, paths| {
+                        let Some(path) = first(paths) else {
+                            return;
+                        };
+                        let result = serde_json::to_vec_pretty(&value)
+                            .map_err(|error| error.to_string())
+                            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()));
+                        app.queue_state.status_message = Some(match result {
+                            Err(error) => crate::i18n::fill("Could not export job settings: {error}", &[("error", &error)]),
+                            Ok(()) => crate::i18n::fill("Exported job settings to {path}", &[("path", &path.display().to_string())]),
+                        });
+                    });
                 }
             }
             crate::commands::AppCommand::ResetSelected | crate::commands::AppCommand::RemoveSelected => {
                 let Some(command_id) = info.engine_id else {
-                    state.status_message = Some(format!("Command '{}' has no engine binding.", info.id));
+                    state.status_message = Some(crate::i18n::fill("Command '{command}' has no engine binding.", &[("command", info.id)]));
                     ui.close();
                     continue;
                 };
@@ -1952,7 +2001,7 @@ fn render_job_context_menu(
             }
             crate::commands::AppCommand::DuplicateSelected => {
                 let Some(command_id) = info.engine_id else {
-                    state.status_message = Some(format!("Command '{}' has no engine binding.", info.id));
+                    state.status_message = Some(crate::i18n::fill("Command '{command}' has no engine binding.", &[("command", info.id)]));
                     ui.close();
                     continue;
                 };
@@ -1964,7 +2013,7 @@ fn render_job_context_menu(
             }
             crate::commands::AppCommand::MoveSelectedUp | crate::commands::AppCommand::MoveSelectedDown => {
                 let Some(command_id) = info.engine_id else {
-                    state.status_message = Some(format!("Command '{}' has no engine binding.", info.id));
+                    state.status_message = Some(crate::i18n::fill("Command '{command}' has no engine binding.", &[("command", info.id)]));
                     ui.close();
                     continue;
                 };
@@ -1978,7 +2027,7 @@ fn render_job_context_menu(
             }
             crate::commands::AppCommand::StitchSelected => {
                 let Some(command_id) = info.engine_id else {
-                    state.status_message = Some(format!("Command '{}' has no engine binding.", info.id));
+                    state.status_message = Some(crate::i18n::fill("Command '{command}' has no engine binding.", &[("command", info.id)]));
                     ui.close();
                     continue;
                 };
@@ -2001,13 +2050,23 @@ fn render_job_context_menu(
             }
             crate::commands::AppCommand::SetDestination => {
                 let Some(command_id) = info.engine_id else {
-                    state.status_message = Some(format!("Command '{}' has no engine binding.", info.id));
+                    state.status_message = Some(crate::i18n::fill("Command '{command}' has no engine binding.", &[("command", info.id)]));
                     ui.close();
                     continue;
                 };
-                if let Some(folder) = rfd::FileDialog::new().set_title("Select Output Directory").pick_folder() {
-                    execute_queue_command(state, commands, queue_mgr, command_id, serde_json::json!({ "jobIds": selected_ids, "outputDir": folder }));
-                }
+                let job_ids = selected_ids.clone();
+                let owner = file_dialogs::Owner::of(("set destination", &job_ids));
+                file_dialogs::ask_for(owner, FileDialog::folder().title(tl!("Select Output Directory")), move |app, paths| {
+                    if let Some(folder) = first(paths) {
+                        execute_queue_command(
+                            &mut app.queue_state,
+                            &app.engine_commands,
+                            &app.queue_mgr,
+                            command_id,
+                            serde_json::json!({ "jobIds": job_ids, "outputDir": folder }),
+                        );
+                    }
+                });
             }
             crate::commands::AppCommand::SourceProperties => {
                 if let Some(ref path) = src_path {
@@ -2036,11 +2095,11 @@ fn render_status_chip(ui: &mut Ui, status: &JobStatus, tokens: &Tokens) {
         .corner_radius(3)
         .inner_margin(egui::vec2(5.0, 1.5))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).small().color(color));
+            ui.label(RichText::new(tl!(text)).small().color(color));
         });
 
     if let JobStatus::Failed(err) = status {
-        chip.response.on_hover_text(format!("Failure detail: {err}"));
+        chip.response.on_hover_text(crate::i18n::fill("Failure detail: {error}", &[("error", err)]));
     }
 }
 
@@ -2107,6 +2166,19 @@ mod tests {
         j.status = status;
         j.progress_percent = pct;
         j
+    }
+
+    #[test]
+    fn two_targets_asking_for_the_same_output_name_each_get_a_dialog() {
+        let mut app = crate::EncoderCraftApp::new(
+            Arc::new(QueueManager::new_in_memory()),
+            Arc::new(std::sync::Mutex::new(encodercraft_presets::PresetRegistry::default())),
+        );
+        ask_output_path("output.mp4", "job".into(), "target-1".into());
+        ask_output_path("output.mp4", "job".into(), "target-2".into());
+        ask_output_path("output.mp4", "job".into(), "target-1".into());
+        app.take_panel_dialog_requests();
+        assert_eq!(app.file_dialogs_mut().pending(), 2, "target-2 keeps its own dialog; target-1's second ask raises its first");
     }
 
     #[test]

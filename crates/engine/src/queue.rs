@@ -15,10 +15,19 @@ use crate::state::{AppPreferences, LogEntry, QueueJournal, QueuedJob, load_journ
 /// Upper bound for concurrently running jobs.
 const MAX_PARALLELISM: usize = 16;
 
+fn preserve_conversion_decisions(preferences: &mut AppPreferences, existing: Vec<ConversionDecision>) {
+    for decision in existing {
+        if !preferences.lossy_conversion_decisions.iter().any(|saved| saved.key == decision.key) {
+            preferences.lossy_conversion_decisions.push(decision);
+        }
+    }
+}
+
 /// Central queue manager orchestrating job submission, priority scheduling, and persistence.
 pub struct QueueManager {
     journal_path: Option<PathBuf>,
     conversion_preferences_path: Mutex<Option<PathBuf>>,
+    conversion_preferences_memory: Mutex<Option<AppPreferences>>,
     state: Mutex<QueueJournal>,
     active_progress: Mutex<HashMap<String, Arc<JobProgress>>>,
     parallelism: AtomicUsize,
@@ -91,6 +100,7 @@ impl QueueManager {
         Self {
             journal_path: None,
             conversion_preferences_path: Mutex::new(None),
+            conversion_preferences_memory: Mutex::new(None),
             state: Mutex::new(QueueJournal::default()),
             active_progress: Mutex::new(HashMap::new()),
             parallelism: AtomicUsize::new(MAX_PARALLELISM.min(2)),
@@ -121,6 +131,7 @@ impl QueueManager {
         Ok(Self {
             journal_path: Some(journal_path),
             conversion_preferences_path: Mutex::new(None),
+            conversion_preferences_memory: Mutex::new(None),
             state: Mutex::new(journal),
             active_progress: Mutex::new(HashMap::new()),
             parallelism: AtomicUsize::new(parallelism),
@@ -182,6 +193,13 @@ impl QueueManager {
     /// Path to the shared preferences file used for saved conversion decisions.
     pub fn set_conversion_preferences_path(&self, path: PathBuf) {
         *self.conversion_preferences_path.lock().unwrap_or_else(PoisonError::into_inner) = Some(path);
+        *self.conversion_preferences_memory.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Keeps preferences for this process without reading or writing a per-user file.
+    pub fn set_conversion_preferences_memory(&self) {
+        *self.conversion_preferences_path.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.conversion_preferences_memory.lock().unwrap_or_else(PoisonError::into_inner) = Some(AppPreferences::default());
     }
 
     /// Resolves an application configuration file beneath the configured per-user directory.
@@ -204,21 +222,26 @@ impl QueueManager {
     pub fn app_preferences(&self) -> Result<AppPreferences, EncoderError> {
         match self.preferences_file_path() {
             Some(path) => load_preferences(&path),
-            None => Ok(AppPreferences::default()),
+            None => Ok(self.conversion_preferences_memory.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()),
         }
     }
 
     /// Saves preferences while preserving conversion decisions written by other engine commands.
     pub fn save_app_preferences(&self, mut preferences: AppPreferences) -> Result<(), EncoderError> {
-        let path = self.preferences_file_path().ok_or_else(|| EncoderError::Io("no per-user preferences file is available".into()))?;
-        let existing = load_preferences(&path)?;
-        for decision in existing.lossy_conversion_decisions {
-            if !preferences.lossy_conversion_decisions.iter().any(|saved| saved.key == decision.key) {
-                preferences.lossy_conversion_decisions.push(decision);
-            }
+        let path = self.preferences_file_path();
+        if let Some(path) = path {
+            let existing = load_preferences(&path)?;
+            preserve_conversion_decisions(&mut preferences, existing.lossy_conversion_decisions);
+            preferences.migrate();
+            save_preferences_atomic(&path, &preferences)
+        } else {
+            let mut memory = self.conversion_preferences_memory.lock().unwrap_or_else(PoisonError::into_inner);
+            let existing = memory.as_ref().ok_or_else(|| EncoderError::Io("no per-user preferences file is available".into()))?;
+            preserve_conversion_decisions(&mut preferences, existing.lossy_conversion_decisions.clone());
+            preferences.migrate();
+            *memory = Some(preferences);
+            Ok(())
         }
-        preferences.migrate();
-        save_preferences_atomic(&path, &preferences)
     }
 
     fn preferences_file_path(&self) -> Option<PathBuf> {
@@ -243,24 +266,19 @@ impl QueueManager {
 
     /// Saves an allow or deny choice for one exact source-to-target conversion pair.
     pub fn save_conversion_decision(&self, key: LossyConversionKey, allowed: bool) -> Result<(), EncoderError> {
-        let path = self
-            .preferences_file_path()
-            .ok_or_else(|| EncoderError::InvalidJobSpec("cannot save a conversion decision without a preferences file".into()))?;
-        let mut preferences = load_preferences(&path)?;
+        let mut preferences = self
+            .app_preferences()
+            .map_err(|_| EncoderError::InvalidJobSpec("cannot save a conversion decision without configured preferences".into()))?;
         if let Some(decision) = preferences.lossy_conversion_decisions.iter_mut().find(|decision| decision.key == key) {
             decision.allowed = allowed;
         } else {
             preferences.lossy_conversion_decisions.push(ConversionDecision { key, allowed });
         }
-        save_preferences_atomic(&path, &preferences)
+        self.save_app_preferences(preferences)
     }
 
     fn conversion_preferences(&self) -> Result<Vec<ConversionDecision>, EncoderError> {
-        let path = self.conversion_preferences_path.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        match path {
-            Some(path) => Ok(load_preferences(&path)?.lossy_conversion_decisions),
-            None => Ok(AppPreferences::default().lossy_conversion_decisions),
-        }
+        Ok(self.app_preferences()?.lossy_conversion_decisions)
     }
 
     fn conversion_approvals_for_job(&self, job_id: &str) -> Result<Vec<LossyConversionKey>, EncoderError> {
@@ -910,6 +928,26 @@ impl QueueManager {
         Ok(())
     }
 
+    /// Updates only the output path of the target identified by `target_id`.
+    pub fn update_output_target_path(&self, job_id: &str, target_id: &str, output_path: PathBuf) -> Result<(), EncoderError> {
+        let mut lock = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let job = lock
+            .jobs
+            .iter_mut()
+            .find(|job| job.spec.job_id == job_id)
+            .ok_or_else(|| EncoderError::InvalidJobSpec(format!("job '{job_id}' not found in queue")))?;
+        let target = job
+            .spec
+            .targets
+            .iter_mut()
+            .find(|target| target.target_id == target_id)
+            .ok_or_else(|| EncoderError::InvalidJobSpec(format!("target '{target_id}' not found on job '{job_id}'")))?;
+        target.output_path = output_path;
+        drop(lock);
+
+        self.persist_state()
+    }
+
     /// Updates the job specification in-place for `job_id`.
     pub fn update_job_spec(&self, job_id: &str, spec: CraftJobSpec) -> Result<(), EncoderError> {
         self.update_job_spec_with_approvals(job_id, spec, &[])
@@ -1183,9 +1221,31 @@ mod tests {
         assert!(queue.config_file_path("favorites.json").is_err());
 
         let dir = tempdir().unwrap();
-        queue.set_conversion_preferences_path(dir.path().join("preferences.json"));
+        queue.set_conversion_preferences_path(dir.path().join("config.toml"));
         queue.save_app_preferences(AppPreferences { theme: "Light".into(), ..AppPreferences::default() }).unwrap();
         assert_eq!(queue.app_preferences().unwrap().theme, "Light");
+    }
+
+    #[test]
+    fn isolated_preferences_remain_in_memory_for_this_queue() {
+        let queue = QueueManager::new_in_memory();
+        queue.set_conversion_preferences_memory();
+        let key = LossyConversionKey {
+            source_pixel_format: "yuv422p10le".into(),
+            source_bit_depth: 10,
+            source_color_space: ColorSpaceTag::REC709,
+            source_has_alpha: false,
+            target_pixel_format: PixelFormat::Yuv420p,
+            target_color: encodercraft_core::ColorTag::Bt709,
+        };
+        queue.save_conversion_decision(key.clone(), true).unwrap();
+        queue.save_app_preferences(AppPreferences { theme: "High Contrast".into(), ..AppPreferences::default() }).unwrap();
+
+        let preferences = queue.app_preferences().unwrap();
+        assert_eq!(preferences.theme, "High Contrast");
+        assert_eq!(preferences.lossy_conversion_decisions.len(), 1);
+        assert_eq!(preferences.lossy_conversion_decisions[0].key, key);
+        assert!(queue.config_file_path("favorites.json").is_err());
     }
 
     fn make_test_spec(id: &str, priority: JobPriority) -> CraftJobSpec {
@@ -1219,6 +1279,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn output_path_update_follows_target_identity_after_reordering() {
+        let queue = QueueManager::new_in_memory();
+        let mut spec = make_test_spec("path-update", JobPriority::Normal);
+        let first = spec.targets[0].clone();
+        spec.targets.push(OutputTarget { target_id: "t2".into(), output_path: PathBuf::from("second.wav"), ..first });
+        queue.submit_job(spec).unwrap();
+
+        let current = queue.list_jobs();
+        let mut reordered = current[0].spec.clone();
+        reordered.targets.reverse();
+        queue.update_job_spec("path-update", reordered).unwrap();
+
+        queue.update_output_target_path("path-update", "t1", PathBuf::from("renamed.wav")).unwrap();
+
+        let targets = &queue.list_jobs()[0].spec.targets;
+        assert_eq!(targets[0].target_id, "t2");
+        assert_eq!(targets[0].output_path, PathBuf::from("second.wav"));
+        assert_eq!(targets[1].target_id, "t1");
+        assert_eq!(targets[1].output_path, PathBuf::from("renamed.wav"));
+    }
+
     fn is_terminal(status: &JobStatus) -> bool {
         matches!(status, JobStatus::Completed | JobStatus::Failed(_) | JobStatus::Cancelled)
     }
@@ -1227,7 +1309,7 @@ mod tests {
     fn conversion_decisions_persist_and_can_be_reversed() {
         let dir = tempdir().unwrap();
         let queue = QueueManager::new_in_memory();
-        queue.set_conversion_preferences_path(dir.path().join("preferences.json"));
+        queue.set_conversion_preferences_path(dir.path().join("config.toml"));
         let key = LossyConversionKey {
             source_pixel_format: "yuv422p10le".into(),
             source_bit_depth: 10,
@@ -1268,7 +1350,7 @@ mod tests {
     fn lossy_video_submission_requires_saved_allow_and_honors_saved_refusal() {
         let dir = tempdir().unwrap();
         let source_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../source/tests/fixtures/prores.mov");
-        let preferences_path = dir.path().join("preferences.json");
+        let preferences_path = dir.path().join("config.toml");
         let queue = QueueManager::new_in_memory();
         queue.set_conversion_preferences_path(preferences_path);
 
@@ -1295,7 +1377,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let source_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../source/tests/fixtures/prores.mov");
         let queue = QueueManager::new_in_memory();
-        queue.set_conversion_preferences_path(dir.path().join("preferences.json"));
+        queue.set_conversion_preferences_path(dir.path().join("config.toml"));
         let mut original = make_test_spec("edit-lossy", JobPriority::Normal);
         original.source = SourceDescriptor::File { path: source_path, start_tick: None, duration_ticks: None, timebase: None };
         original.targets[0].output_path = dir.path().join("edit-lossy.wav");
@@ -1324,7 +1406,7 @@ mod tests {
         target.preset_name = "Match Source - High Bitrate".into();
 
         let queue = QueueManager::new_persisted(journal_path.clone()).unwrap();
-        queue.set_conversion_preferences_path(dir.path().join("preferences.json"));
+        queue.set_conversion_preferences_path(dir.path().join("config.toml"));
         let conversions = queue.conversion_review(&spec).unwrap();
         let approvals: Vec<_> = conversions.into_iter().map(|conversion| conversion.key).collect();
         assert!(!approvals.is_empty());
@@ -1332,7 +1414,7 @@ mod tests {
         drop(queue);
 
         let reloaded = QueueManager::new_persisted(journal_path).unwrap();
-        reloaded.set_conversion_preferences_path(dir.path().join("preferences.json"));
+        reloaded.set_conversion_preferences_path(dir.path().join("config.toml"));
         let saved_approvals = reloaded.conversion_approvals_for_job(&spec.job_id).unwrap();
         assert_eq!(saved_approvals, approvals);
         assert!(reloaded.check_conversion_consent(&spec, &saved_approvals).is_ok());

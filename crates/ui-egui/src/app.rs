@@ -3,12 +3,17 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use craft_ui::docking::{Action as DockAction, DockArea, DockContent, DockStyle};
+use craft_behavior::dock::{Action as DockAction, Workspace as DockWorkspace};
+use craft_ui::contract::{Bind, BodyCx, PlainData, Show as _, ShowContainer, Tracked};
+use craft_ui::docking::{DockConfig, DockPanels, PanelSpec, PanelSpecs};
+use craft_ui::patterns::dock::DockArea;
 use egui::{RichText, Ui};
 use encodercraft_core::CraftJobSpec;
 use encodercraft_engine::{LossyConversion, LossyConversionKey, QueueManager};
 use encodercraft_presets::PresetRegistry;
 
+use crate::file_dialogs::{FileDialog, first};
+use crate::i18n::tl;
 use crate::icons;
 use crate::inspector::{InspectorState, render_inspector_modal};
 use crate::log_dialog::{LogDialogState, render_log_dialog};
@@ -19,11 +24,17 @@ use crate::queue_panel::{QueuePanelState, render_queue_panel};
 use crate::theme::{Brightness, Tokens, apply_theme};
 use crate::watch_panel::{WatchPanelState, render_watch_panel, trigger_watch_scan};
 
+pub(crate) static ENCODERCRAFT_APP: craft_update::App =
+    craft_update::App::new("encodercraft", "EncoderCraft", "Media transcoding and batch queue", "el-j/encoderCraft");
+
+/// The app icon (`assets/app-icon/`, see its README) at the left of the in-window menu bar.
+const APP_ICON_SVG: &[u8] = include_bytes!("../../../assets/app-icon/icon.svg");
+
 /// The root egui application for encoderCraft.
 pub struct EncoderCraftApp {
     pub queue_mgr: Arc<QueueManager>,
     pub preset_registry: Arc<Mutex<PresetRegistry>>,
-    engine_commands: encodercraft_engine::cmd::CommandRegistry,
+    pub(crate) engine_commands: encodercraft_engine::cmd::CommandRegistry,
     pub tokens: Tokens,
     /// Who draws the window frame; the menu bar doubles as the title bar.
     pub title_bar: crate::titlebar::TitleBarStyle,
@@ -44,17 +55,39 @@ pub struct EncoderCraftApp {
     pub stitch_state: crate::stitch_dialog::StitchDialogState,
     pub pending_source_properties: Option<std::path::PathBuf>,
     pub show_about_dialog: bool,
+    pub(crate) updater: craft_update::updater::Updater,
+    pub(crate) check_updates_requested: bool,
+    /// Whether the app asks for a newer release when it starts: the desktop app turns it on, tests leave it off.
+    pub(crate) startup_update_check: bool,
+    /// craft-ui's dialogs, run after the app's own UI: the update prompt and the update check's result window.
+    pub(crate) dialogs: craft_ui::dialog::DialogHost,
+    /// The craft-ui host for the interface language: the app's name, and the catalogs craft-ui's own parts word their
+    /// text with. Made again only when the language changes.
+    ui_host: Option<(craft_i18n::Lang, Arc<craft_host::Host>)>,
     /// The workspace name dialog (Save As or Rename) is open for this command.
     name_dialog: Option<crate::commands::AppCommand>,
     /// Set by the Quit command; the next frame asks the window to close.
-    quit_requested: bool,
+    pub(crate) quit_requested: bool,
+    /// Answers later launches (their files, or a request to come forward) when the desktop app serves them.
+    pub(crate) instance: Option<crate::instance::Instance>,
+    /// Help ▸ System Compatibility Report's window shows this report while it is set.
+    system_report: Option<serde_json::Value>,
+    /// Native file dialogs through craft-dialogs: asked for during a frame, shown after it, answered on a later one.
+    pub(crate) file_dialogs: crate::file_dialogs::FileDialogs,
+    /// The outcome of Help ▸ Reveal Log Files, which the file manager answers on a thread.
+    log_reveal: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     #[cfg(target_os = "macos")]
     native_menu: Option<craft_menu::NativeMenu>,
+    /// The in-window menu bar's laid-out model, replaced only when the menus change so the bar's view stays memoized.
+    window_menu_bar: Tracked<craft_menu::MenuBar>,
+    /// Commands the in-window menus fired, run at the start of the next [`Self::render`].
+    pending_menu_commands: Vec<craft_menu::CommandRef>,
     pub last_watch_tick: Option<std::time::Instant>,
     pub was_worker_running: bool,
     pub completion_banner_timer: Option<std::time::Instant>,
     pub last_user_interaction: std::time::Instant,
     pub workspaces: crate::workspace::WorkspaceSet,
+    panel_specs: Arc<Tracked<EncoderPanelSpecs>>,
     pub workspace_shortcuts: crate::settings::WorkspaceShortcuts,
     pub focused_panel: crate::workspace::PanelId,
     config_dir: Option<std::path::PathBuf>,
@@ -64,9 +97,14 @@ pub struct EncoderCraftApp {
     last_saved_favorites: Option<Vec<std::path::PathBuf>>,
     workspace_name_input: String,
     last_saved_workspaces: Option<crate::workspace::WorkspaceSet>,
-    fonts_installed: bool,
+    /// The UI language the installed font stack is for; `None` until the first frame installs it.
+    fonts_language: Option<&'static str>,
     pending_conversion_approvals: VecDeque<PendingConversionApproval>,
-    conversion_status: Option<String>,
+    pub(crate) conversion_status: Option<String>,
+    /// The control channel (`encodercraft --control <PORT>`), when the desktop app started one.
+    pub(crate) control: Option<crate::control::ControlServer>,
+    /// Screenshots asked for on the control channel, waiting for the window's picture.
+    pub(crate) control_shots: Vec<crate::control::PendingShot>,
 }
 
 #[derive(Clone)]
@@ -107,15 +145,27 @@ impl EncoderCraftApp {
             stitch_state: crate::stitch_dialog::StitchDialogState::default(),
             pending_source_properties: None,
             show_about_dialog: false,
+            updater: craft_update::updater::Updater::new(&ENCODERCRAFT_APP, env!("CARGO_PKG_VERSION")).with_translator(crate::i18n::fill),
+            check_updates_requested: false,
+            startup_update_check: false,
+            dialogs: craft_ui::dialog::DialogHost::new(),
+            ui_host: None,
             name_dialog: None,
             quit_requested: false,
+            system_report: None,
+            file_dialogs: crate::file_dialogs::FileDialogs::default(),
+            instance: None,
+            log_reveal: None,
             #[cfg(target_os = "macos")]
             native_menu: None,
+            window_menu_bar: Tracked::default(),
+            pending_menu_commands: Vec::new(),
             last_watch_tick: None,
             was_worker_running: false,
             completion_banner_timer: None,
             last_user_interaction: std::time::Instant::now(),
             workspaces: crate::workspace::WorkspaceSet::default(),
+            panel_specs: Arc::new(Tracked::new(EncoderPanelSpecs)),
             workspace_shortcuts: crate::settings::WorkspaceShortcuts::default(),
             focused_panel: crate::workspace::PanelId::Queue,
             config_dir: None,
@@ -125,9 +175,11 @@ impl EncoderCraftApp {
             last_saved_favorites: None,
             workspace_name_input: String::new(),
             last_saved_workspaces: None,
-            fonts_installed: false,
+            fonts_language: None,
             pending_conversion_approvals: VecDeque::new(),
             conversion_status: None,
+            control: None,
+            control_shots: Vec::new(),
         }
     }
 
@@ -137,9 +189,67 @@ impl EncoderCraftApp {
         self
     }
 
+    /// Overrides the release check source (for headless tests).
+    pub fn with_updater_source(mut self, source: craft_update::updater::CheckSource) -> Self {
+        let placeholder = craft_update::updater::Updater::new(&ENCODERCRAFT_APP, env!("CARGO_PKG_VERSION"));
+        self.updater = std::mem::replace(&mut self.updater, placeholder).with_source(source);
+        self
+    }
+
+    /// Whether the app asks for a newer release when it starts and offers it, as the other Craft apps do. The desktop
+    /// app turns it on; it is off by default so tests and embedders never reach the network.
+    pub fn set_startup_update_check(&mut self, on: bool) {
+        self.startup_update_check = on;
+    }
+
+    /// The craft-ui host for `lang`: the app's name, which the update dialogs show, and the interface catalogs, which
+    /// word craft-ui's own text. The same `Arc` while the language stays, as craft-ui asks.
+    fn ui_host(&mut self, lang: craft_i18n::Lang) -> Arc<craft_host::Host> {
+        match &self.ui_host {
+            Some((current, host)) if *current == lang => Arc::clone(host),
+            _ => {
+                let app = craft_host::AppInfo { id: ENCODERCRAFT_APP.id, name: "encoderCraft", version: env!("CARGO_PKG_VERSION") };
+                let host = Arc::new(craft_host::Host::builder(app).i18n(crate::i18n::shared()).lang(lang).build());
+                self.ui_host = Some((lang, Arc::clone(&host)));
+                host
+            }
+        }
+    }
+
+    /// Feeds craft-ui's frame input (the root values and the host for the interface language) before an egui frame
+    /// begins, and queues the commands the in-window menus fired in the frame before.
+    pub fn prepare_frame(&mut self, ctx: &egui::Context) {
+        let lang = crate::i18n::resolve(&self.prefs_state.prefs.language);
+        crate::i18n::set_current(lang);
+        ctx.global_style_mut(|s| s.right_to_left = crate::i18n::is_rtl_lang(lang));
+        let host = self.ui_host(lang);
+        let fired = crate::prepare_ui_frame_with_host(ctx, self.root_env(), Some(host));
+        self.queue_menu_commands(fired);
+    }
+
     /// Loads preferences, watch folders and workspaces from `dir` and keeps saving changes back.
     pub fn with_config_dir(mut self, dir: std::path::PathBuf) -> Self {
-        self.queue_mgr.set_conversion_preferences_path(crate::settings::preferences_path(&dir));
+        self.set_config_dir(dir, true);
+        self
+    }
+
+    /// Loads non-preference state from `dir`, optionally isolating preferences in memory.
+    pub fn with_config_dir_and_preferences(mut self, dir: std::path::PathBuf, persist_preferences: bool) -> Self {
+        self.set_config_dir(dir, persist_preferences);
+        self
+    }
+
+    fn set_config_dir(&mut self, dir: std::path::PathBuf, persist_preferences: bool) {
+        if persist_preferences {
+            self.queue_mgr.set_conversion_preferences_path(crate::settings::preferences_path(&dir));
+        }
+        self.reload_settings();
+        self.config_dir = Some(dir);
+    }
+
+    /// Reads the settings the window keeps a copy of (workspaces, shortcuts, preferences, watch folders and favorite
+    /// folders) as the engine has them saved, and applies the theme and the parallel-job count.
+    pub(crate) fn reload_settings(&mut self) {
         if let Some(value) = self.dispatch_engine_command_value("workspace.get", serde_json::json!({}))
             && !value.is_null()
         {
@@ -152,16 +262,20 @@ impl EncoderCraftApp {
             self.workspace_shortcuts = crate::settings::WorkspaceShortcuts::from_json(&value.to_string());
         }
         self.last_saved_shortcuts = Some(self.workspace_shortcuts.clone());
+        // The messages below are made before the first frame sets the interface language, so set it here: the default
+        // preferences' language until the saved ones load, then theirs.
+        crate::i18n::set_current(crate::i18n::resolve(&self.prefs_state.prefs.language));
         if let Some(value) = self.dispatch_engine_command_value("preferences.get", serde_json::json!({})) {
             match serde_json::from_value(value) {
                 Ok(prefs) => self.prefs_state.prefs = prefs,
                 Err(error) => {
                     log::error!("engine returned invalid preferences: {error}");
-                    self.conversion_status = Some(format!("Could not load preferences: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not load preferences: {error}", &[("error", &error.to_string())]));
                 }
             }
         }
         self.last_saved_prefs = Some(self.prefs_state.prefs.clone());
+        crate::i18n::set_current(crate::i18n::resolve(&self.prefs_state.prefs.language));
         let brightness = Self::brightness_from_theme(&self.prefs_state.prefs.theme);
         self.set_brightness(brightness);
         if let Some(value) = self.dispatch_engine_command_value("watch.list_folders", serde_json::json!({})) {
@@ -169,7 +283,7 @@ impl EncoderCraftApp {
                 Ok(configs) => self.watch_state.configs = configs,
                 Err(error) => {
                     log::error!("engine returned invalid watch folders: {error}");
-                    self.conversion_status = Some(format!("Could not load watch folders: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not load watch folders: {error}", &[("error", &error.to_string())]));
                 }
             }
         }
@@ -179,14 +293,12 @@ impl EncoderCraftApp {
                 Ok(favorites) => self.media_state.model.favorites = favorites,
                 Err(error) => {
                     log::error!("engine returned invalid favorites: {error}");
-                    self.conversion_status = Some(format!("Could not load favorites: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not load favorites: {error}", &[("error", &error.to_string())]));
                 }
             }
         }
         self.last_saved_favorites = Some(self.media_state.model.favorites.clone());
         self.dispatch_engine_command("queue.set_parallelism", serde_json::json!({ "workers": self.prefs_state.prefs.max_parallel_jobs }));
-        self.config_dir = Some(dir);
-        self
     }
 
     fn command_state(&self) -> crate::commands::CommandState {
@@ -208,17 +320,19 @@ impl EncoderCraftApp {
     }
 
     fn pick_media(&mut self) {
-        if let Some(files) = rfd::FileDialog::new().set_title("Select Media Files").pick_files() {
+        self.ask_file(FileDialog::open_many().title(tl!("Select Media Files")), |app, files| {
             for path in files {
-                self.add_file_job(path);
+                app.add_file_job(path);
             }
-        }
+        });
     }
 
     fn pick_folder(&mut self) {
-        if let Some(folder) = rfd::FileDialog::new().set_title("Select Folder to Add to Queue").pick_folder() {
-            self.add_file_job(folder);
-        }
+        self.ask_file(FileDialog::folder().title(tl!("Select Folder to Add to Queue")), |app, paths| {
+            if let Some(folder) = first(paths) {
+                app.add_file_job(folder);
+            }
+        });
     }
 
     /// Runs a command from a menu, shortcut or context menu. All entry points share this.
@@ -235,39 +349,46 @@ impl EncoderCraftApp {
                 if let Some(path) = self.pending_media_item.take() {
                     self.add_file_job(path);
                 } else {
-                    self.conversion_status = Some("No media item is available to add.".into());
+                    self.conversion_status = Some(tl!("No media item is available to add.").into());
                 }
             }
             C::AddStitched => {
-                if let Some(files) = rfd::FileDialog::new().set_title("Select Clips to Stitch Together").pick_files()
-                    && files.len() > 1
-                    && let Some(first) = files.first()
-                {
-                    let out = first.with_file_name("stitched_sequence.mp4");
-                    if let Some(spec) = self.dispatch_prepared_app_job_spec(
-                        C::AddStitched,
-                        serde_json::json!({
-                            "paths": files,
-                            "outputPath": out,
-                            "presetName": "Match Source - High Bitrate",
-                        }),
-                    ) {
-                        self.submit_job_for_review(spec);
-                    }
-                }
-            }
-            C::AddWatchFolder => {
-                if let Some(watch_dir) = rfd::FileDialog::new().set_title("Select Directory to Watch").pick_folder() {
-                    if let Some(value) = self.dispatch_app_command_value(C::AddWatchFolder, serde_json::json!({ "watchDir": watch_dir })) {
-                        match serde_json::from_value::<encodercraft_watch::WatchFolderConfig>(value) {
-                            Ok(config) => self.watch_state.configs.push(config),
-                            Err(error) => self.conversion_status = Some(format!("Could not add watch folder: {error}")),
+                self.ask_file(FileDialog::open_many().title(tl!("Select Clips to Stitch Together")), |app, files| {
+                    if files.len() > 1
+                        && let Some(first) = files.first()
+                    {
+                        let out = first.with_file_name("stitched_sequence.mp4");
+                        if let Some(spec) = app.dispatch_prepared_app_job_spec(
+                            C::AddStitched,
+                            serde_json::json!({
+                                "paths": files,
+                                "outputPath": out,
+                                "presetName": "Match Source - High Bitrate",
+                            }),
+                        ) {
+                            app.submit_job_for_review(spec);
                         }
                     }
-                    if self.workspaces.current().is_some() {
-                        self.set_workspace_panel_visible(crate::workspace::PanelId::WatchFolders, true);
+                });
+            }
+            C::AddWatchFolder => {
+                self.ask_file(FileDialog::folder().title(tl!("Select Directory to Watch")), |app, paths| {
+                    let Some(watch_dir) = first(paths) else {
+                        return;
+                    };
+                    if let Some(value) = app.dispatch_app_command_value(C::AddWatchFolder, serde_json::json!({ "watchDir": watch_dir })) {
+                        match serde_json::from_value::<encodercraft_watch::WatchFolderConfig>(value) {
+                            Ok(config) => app.watch_state.configs.push(config),
+                            Err(error) => {
+                                app.conversion_status =
+                                    Some(crate::i18n::fill("Could not add watch folder: {error}", &[("error", &error.to_string())]))
+                            }
+                        }
                     }
-                }
+                    if app.workspaces.current().is_some() {
+                        app.set_workspace_panel_visible(crate::workspace::PanelId::WatchFolders, true);
+                    }
+                });
             }
             C::ShowLog => {
                 if self.dispatch_app_command_value(C::ShowLog, serde_json::json!({})).is_some() {
@@ -290,11 +411,14 @@ impl EncoderCraftApp {
                 if let Some(value) = self.dispatch_app_command_value(C::Preferences, serde_json::json!({})) {
                     match serde_json::from_value(value) {
                         Ok(prefs) => self.prefs_state.prefs = prefs,
-                        Err(error) => self.conversion_status = Some(format!("Could not load preferences: {error}")),
+                        Err(error) => {
+                            self.conversion_status = Some(crate::i18n::fill("Could not load preferences: {error}", &[("error", &error.to_string())]))
+                        }
                     }
                 }
                 self.prefs_state.is_open = !self.prefs_state.is_open;
             }
+            C::ThemeSystem => self.set_theme(C::ThemeSystem, "System", Brightness::System),
             C::ThemeDark => self.set_theme(C::ThemeDark, "Dark", Brightness::Dark),
             C::ThemeLight => self.set_theme(C::ThemeLight, "Light", Brightness::Light),
             C::ThemeHighContrast => self.set_theme(C::ThemeHighContrast, "High Contrast", Brightness::HighContrast),
@@ -314,29 +438,37 @@ impl EncoderCraftApp {
             | C::InspectSettings => self.run_queue_app_command(cmd, ids),
             C::CreatePreset => self.preset_state.editor.open_new(),
             C::ImportPresets => {
-                if let Some(path) = rfd::FileDialog::new().set_title("Import Presets").add_filter("Preset bundle", &["json"]).pick_file()
-                    && let Some(result) = self.dispatch_app_command_value(C::ImportPresets, serde_json::json!({ "path": path }))
-                {
-                    match result.get("importedCount").and_then(serde_json::Value::as_u64) {
-                        Some(count) => self.preset_state.status = Some(format!("Imported {count} preset(s)")),
-                        None => self.preset_state.status = Some("Preset import returned no imported count.".into()),
+                self.ask_file(FileDialog::open().title(tl!("Import Presets")).filter(tl!("Preset bundle"), &["json"]), |app, paths| {
+                    if let Some(path) = first(paths)
+                        && let Some(result) = app.dispatch_app_command_value(C::ImportPresets, serde_json::json!({ "path": path }))
+                    {
+                        match result.get("importedCount").and_then(serde_json::Value::as_u64) {
+                            Some(count) => {
+                                app.preset_state.status = Some(crate::i18n::fill("Imported {count} preset(s)", &[("count", &count.to_string())]))
+                            }
+                            None => app.preset_state.status = Some("Preset import returned no imported count.".into()),
+                        }
                     }
-                }
+                });
             }
             C::ExportPresets => {
-                if let Some(path) = rfd::FileDialog::new().set_title("Export Presets").set_file_name("encodercraft-presets.json").save_file()
-                    && let Some(result) = self.dispatch_app_command_value(C::ExportPresets, serde_json::json!({ "path": path }))
-                {
-                    match result.get("exportedCount").and_then(serde_json::Value::as_u64) {
-                        Some(count) => self.preset_state.status = Some(format!("Exported {count} preset(s)")),
-                        None => self.preset_state.status = Some("Preset export returned no exported count.".into()),
+                self.ask_file(FileDialog::save().title(tl!("Export Presets")).file_name("encodercraft-presets.json"), |app, paths| {
+                    if let Some(path) = first(paths)
+                        && let Some(result) = app.dispatch_app_command_value(C::ExportPresets, serde_json::json!({ "path": path }))
+                    {
+                        match result.get("exportedCount").and_then(serde_json::Value::as_u64) {
+                            Some(count) => {
+                                app.preset_state.status = Some(crate::i18n::fill("Exported {count} preset(s)", &[("count", &count.to_string())]))
+                            }
+                            None => app.preset_state.status = Some("Preset export returned no exported count.".into()),
+                        }
                     }
-                }
+                });
             }
             C::ApplyPreset | C::AddPresetTarget => {
                 let Some(preset) = self.preset_state.selected_preset.clone() else { return };
                 if crate::preset_browser::preset_incompatible_with_jobs(&preset, &ids, &self.queue_mgr) {
-                    self.preset_state.status = Some("Preset is incompatible with the selected source media.".into());
+                    self.preset_state.status = Some(tl!("Preset is incompatible with the selected source media.").into());
                     return;
                 }
                 for id in &ids {
@@ -349,7 +481,7 @@ impl EncoderCraftApp {
                 let Some(preset_name) = self.preset_state.selected_preset.as_ref().map(|preset| preset.name.clone()) else { return };
                 if self.dispatch_app_command_value(C::DeletePreset, serde_json::json!({ "name": preset_name })).is_some() {
                     self.preset_state.selected_preset = None;
-                    self.preset_state.status = Some(format!("Deleted '{preset_name}'"));
+                    self.preset_state.status = Some(crate::i18n::fill("Deleted '{name}'", &[("name", &preset_name)]));
                 }
             }
             C::FocusNextPanel
@@ -366,16 +498,43 @@ impl EncoderCraftApp {
                     self.quit_requested = true;
                 }
             }
+            C::CheckForUpdates => {
+                if self.dispatch_app_command_value(C::CheckForUpdates, serde_json::json!({})).is_some() {
+                    self.check_updates_requested = true;
+                }
+            }
             C::About => {
                 if self.dispatch_app_command_value(C::About, serde_json::json!({})).is_some() {
                     self.show_about_dialog = true;
                 }
             }
+            C::JoinDiscord | C::ArtCraftWebsite | C::OpenGitHub | C::ReportIssue => {
+                let link = crate::help::link_name(cmd).unwrap_or_default();
+                if let Some(answer) = self.dispatch_app_command_value(cmd, serde_json::json!({ "link": link }))
+                    && let Some(url) = answer["url"].as_str()
+                    && let Err(error) = craft_platform::open::open_external(url)
+                {
+                    self.conversion_status = Some(crate::i18n::fill("Could not open {url}: {error}", &[("url", url), ("error", &error)]));
+                }
+            }
+            C::RevealLogFiles => {
+                if let Some(files) = self.dispatch_app_command_value(C::RevealLogFiles, serde_json::json!({})) {
+                    match crate::help::log_to_reveal(&files) {
+                        Ok(path) => self.log_reveal = Some(crate::help::reveal_in_background(path)),
+                        Err(reason) => self.conversion_status = Some(reason),
+                    }
+                }
+            }
+            C::SystemReport => {
+                if let Some(report) = self.dispatch_app_command_value(C::SystemReport, serde_json::json!({})) {
+                    self.system_report = Some(report);
+                }
+            }
             C::RevealOutput | C::CopyOutputPath | C::RevealSource | C::CopySourcePath | C::ExportSettings => {
-                self.conversion_status = Some("This action requires a queue-row context menu.".into());
+                self.conversion_status = Some(tl!("This action requires a queue-row context menu.").into());
             }
             C::OpenMediaFolder | C::ToggleMediaFavorite => {
-                self.conversion_status = Some("This action requires a media-item context menu.".into());
+                self.conversion_status = Some(tl!("This action requires a media-item context menu.").into());
             }
         }
     }
@@ -439,9 +598,12 @@ impl EncoderCraftApp {
                 self.stitch_state.open_for_jobs(ids, &all_jobs);
             }
             C::SetDestination => {
-                if let Some(folder) = rfd::FileDialog::new().set_title("Select Output Directory").pick_folder() {
-                    self.dispatch_app_command_value(command, serde_json::json!({ "jobIds": ids, "outputDir": folder }));
-                }
+                let owner = crate::file_dialogs::Owner::of(("set destination", &ids));
+                self.ask_file_for(owner, FileDialog::folder().title("Select Output Directory"), move |app, paths| {
+                    if let Some(folder) = first(paths) {
+                        app.dispatch_app_command_value(command, serde_json::json!({ "jobIds": ids, "outputDir": folder }));
+                    }
+                });
             }
             _ => self.conversion_status = Some(format!("Command {command:?} is not a queue action.")),
         }
@@ -499,6 +661,26 @@ impl EncoderCraftApp {
                 None
             }
         }
+    }
+
+    /// Runs engine command `command_id` for a client other than the window's panels (the control channel): its error
+    /// goes back to that client instead of the status bar.
+    pub(crate) fn run_engine_command(
+        &self,
+        command_id: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, encodercraft_core::EncoderError> {
+        self.engine_commands.dispatch(&self.queue_mgr, command_id, params)
+    }
+
+    /// The status bar's message, if it shows one.
+    pub(crate) fn status_message(&self) -> Option<&str> {
+        self.conversion_status.as_deref()
+    }
+
+    /// Shows `message` in the status bar.
+    pub(crate) fn set_status_message(&mut self, message: String) {
+        self.conversion_status = Some(message);
     }
 
     fn dispatch_app_command_value(&mut self, command: crate::commands::AppCommand, params: serde_json::Value) -> Option<serde_json::Value> {
@@ -568,7 +750,7 @@ impl EncoderCraftApp {
                 }
             },
             None => {
-                self.conversion_status = Some(format!("No default layout is available for workspace '{name}'."));
+                self.conversion_status = Some(crate::i18n::fill("No default layout is available for workspace '{name}'.", &[("name", name)]));
                 None
             }
         }
@@ -580,6 +762,7 @@ impl EncoderCraftApp {
             Brightness::MediumDark => "Medium Dark",
             Brightness::Light => "Light",
             Brightness::HighContrast => "High Contrast",
+            Brightness::System => "System",
         }
         .into();
         self.brightness = brightness;
@@ -598,6 +781,7 @@ impl EncoderCraftApp {
             "mediumdark" => Brightness::MediumDark,
             "light" => Brightness::Light,
             "highcontrast" => Brightness::HighContrast,
+            "system" => Brightness::System,
             _ => Brightness::MediumDark,
         }
     }
@@ -704,11 +888,10 @@ impl EncoderCraftApp {
             Some(Ok(())) if visible => self.focused_panel = panel,
             Some(Ok(())) => self.reconcile_focused_panel(),
             Some(Err(error)) => self.conversion_status = Some(format!("Could not change panel visibility: {error}")),
-            None => self.conversion_status = Some("No workspace is available.".into()),
+            None => self.conversion_status = Some(tl!("No workspace is available.").into()),
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn menu_inputs_snapshot(&self) -> (Vec<String>, String, Vec<(crate::workspace::PanelId, bool)>) {
         let panels = crate::workspace::PanelId::ALL
             .into_iter()
@@ -717,7 +900,6 @@ impl EncoderCraftApp {
         (self.workspaces.names(), self.workspaces.active.clone(), panels)
     }
 
-    #[cfg(target_os = "macos")]
     fn menu_bar(&self) -> craft_menu::MenuBar {
         let state = self.command_state();
         let (workspaces, active_workspace, panels) = self.menu_inputs_snapshot();
@@ -727,6 +909,7 @@ impl EncoderCraftApp {
             workspaces,
             active_workspace,
             panels,
+            label: &crate::menus::interface_label,
         })
     }
 
@@ -734,7 +917,7 @@ impl EncoderCraftApp {
     /// eframe creator, on the main thread.
     #[cfg(target_os = "macos")]
     pub fn install_native_menu(&mut self, ctx: &egui::Context) -> bool {
-        let layout = craft_menu::mac_layout(&self.menu_bar(), &craft_menu::LayoutOptions::new("encoderCraft"));
+        let layout = craft_menu::mac_layout(&self.menu_bar(), &craft_menu::LayoutOptions::new("encoderCraft").label(&crate::menus::layout_label));
         self.native_menu = craft_menu::mac::install_with(ctx, &layout.bar, craft_menu::mac::MacOptions::default().window_list(false));
         self.native_menu.is_some()
     }
@@ -751,14 +934,70 @@ impl EncoderCraftApp {
         }
     }
 
+    /// The craft-ui runtime's root values for this frame: its parts take the app's theme choice, a `System` choice
+    /// included, instead of the runtime's default light mode. Pass it to [`crate::prepare_ui_frame`].
+    pub fn root_env(&self) -> craft_ui::runtime::env::RootEnv {
+        let mut root = craft_ui::runtime::env::RootEnv::new().mode(self.brightness.mode());
+        root.contrast = self.brightness.contrast();
+        root.direction = craft_i18n::direction(crate::i18n::code(crate::i18n::resolve(&self.prefs_state.prefs.language)));
+        root
+    }
+
+    /// Whether a modal dialog is up, so the menus take no commands or keys.
+    fn modal_open(&self) -> bool {
+        self.prefs_state.is_open
+            || self.show_about_dialog
+            || crate::updates_ui::blocks_input(self)
+            || self.system_report.is_some()
+            || self.name_dialog.is_some()
+            || !self.pending_conversion_approvals.is_empty()
+    }
+
+    /// Takes the commands the in-window menus fired ([`crate::prepare_ui_frame`] returns them); the next
+    /// [`Self::render`] runs them, as the macOS menu bar's clicks are run.
+    pub fn queue_menu_commands(&mut self, commands: impl IntoIterator<Item = craft_menu::CommandRef>) {
+        self.pending_menu_commands.extend(commands);
+    }
+
+    fn run_pending_menu_commands(&mut self) {
+        for command in std::mem::take(&mut self.pending_menu_commands) {
+            match crate::menus::resolve(&command) {
+                Some(action) => self.run_menu_action(action),
+                None => log::warn!("unknown menu command {}", command.id),
+            }
+        }
+    }
+
+    /// The menus drawn in the window (Windows and Linux; macOS shows them in the system menu bar): the same craft-menu
+    /// tree as the native bar, laid out for the platform, as the classic text-only bar the other Craft apps show,
+    /// led by the app icon as theirs is by their brand mark. A chosen item fires through the craft-ui runtime and
+    /// comes back through [`Self::queue_menu_commands`].
+    fn menu_bar_ui(&mut self, ui: &mut Ui) {
+        let target = craft_menu::Target::current();
+        let options = craft_menu::LayoutOptions::new("encoderCraft").label(&crate::menus::layout_label);
+        let bar = craft_menu::layout(&self.menu_bar(), target, &options).bar;
+        if *self.window_menu_bar != bar {
+            *self.window_menu_bar = bar;
+        }
+        let keyboard = !self.modal_open() && self.prefs_state.shortcut_recording.is_none();
+        let bar = &self.window_menu_bar;
+        // In the bar's own flow, so the bar centres it as it does the menus; a craft row would hang it from the top.
+        // Decorative: the empty label keeps a screen reader from announcing it.
+        ui.add_space(ui.spacing().item_spacing.x);
+        craft_ui::display::Picture::svg("", APP_ICON_SVG).show(ui);
+        craft_ui::layout_components::Row::new().show(ui, |ui, _| {
+            craft_menu::MenuBarUi::new(bar).target(target).keyboard(keyboard).icons(false).compact(true).show(ui);
+        });
+    }
+
     /// Feeds native menu key equivalents to egui; call from `eframe::App::raw_input_hook`.
-    pub fn raw_input_hook(&mut self, raw: &mut egui::RawInput) {
+    pub fn raw_input_hook(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
         #[cfg(target_os = "macos")]
         if let Some(menu) = self.native_menu.as_mut() {
-            menu.raw_input(raw);
+            menu.poll(ctx);
         }
         #[cfg(not(target_os = "macos"))]
-        let _ = raw;
+        let _ = ctx;
     }
 
     /// Runs the native menu's clicks and brings its items up to date.
@@ -766,29 +1005,27 @@ impl EncoderCraftApp {
         #[cfg(target_os = "macos")]
         {
             let Some(mut menu) = self.native_menu.take() else { return };
-            menu.set_gate(craft_menu::Gate {
-                modal: self.prefs_state.is_open
-                    || self.show_about_dialog
-                    || self.name_dialog.is_some()
-                    || !self.pending_conversion_approvals.is_empty(),
-                recording_shortcut: self.prefs_state.shortcut_recording.is_some(),
-                text_editing: ctx.egui_wants_keyboard_input(),
-            });
+            menu.set_gate(
+                craft_menu::Gate::default()
+                    .modal(self.modal_open())
+                    .recording_shortcut(self.prefs_state.shortcut_recording.is_some())
+                    .text_editing(ctx.egui_wants_keyboard_input()),
+            );
             for click in menu.take_clicks(ctx) {
                 match crate::menus::resolve(&click) {
                     Some(action) => self.run_menu_action(action),
                     None => log::warn!("unknown menu command {}", click.id),
                 }
             }
-            let layout = craft_menu::mac_layout(&self.menu_bar(), &craft_menu::LayoutOptions::new("encoderCraft"));
-            menu.sync(layout);
+            let bar = self.menu_bar();
+            let _clashes = menu
+                .sync_with(&bar, || craft_menu::mac_layout(&bar, &craft_menu::LayoutOptions::new("encoderCraft").label(&crate::menus::layout_label)));
             self.native_menu = Some(menu);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = ctx;
     }
 
-    #[cfg(target_os = "macos")]
     fn run_menu_action(&mut self, action: crate::menus::MenuAction) {
         use crate::commands::AppCommand as C;
         use crate::menus::MenuAction;
@@ -816,16 +1053,16 @@ impl EncoderCraftApp {
 
     fn render_name_dialog(&mut self, ctx: &egui::Context) {
         let Some(command) = self.name_dialog else { return };
-        let title = if command == crate::commands::AppCommand::RenameWorkspace { "Rename Workspace" } else { "Save Workspace As" };
+        let title = if command == crate::commands::AppCommand::RenameWorkspace { tl!("Rename Workspace") } else { tl!("Save Workspace As") };
         let mut confirmed = false;
         let mut cancelled = false;
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-            let edit = ui.add(egui::TextEdit::singleline(&mut self.workspace_name_input).hint_text("Workspace name"));
+            let edit = ui.add(egui::TextEdit::singleline(&mut self.workspace_name_input).hint_text(tl!("Workspace name")));
             edit.request_focus();
             let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
-                confirmed = (ui.add_enabled(!self.workspace_name_input.trim().is_empty(), egui::Button::new("OK")).clicked()) || entered;
-                cancelled = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                confirmed = (ui.add_enabled(!self.workspace_name_input.trim().is_empty(), egui::Button::new(tl!("OK"))).clicked()) || entered;
+                cancelled = ui.button(tl!("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
             });
         });
         if confirmed && !self.workspace_name_input.trim().is_empty() {
@@ -834,63 +1071,6 @@ impl EncoderCraftApp {
         } else if cancelled {
             self.name_dialog = None;
             self.workspace_name_input.clear();
-        }
-    }
-
-    fn window_menu(&mut self, ui: &mut Ui) {
-        ui.separator();
-        ui.label(RichText::new("Workspace").small().color(self.tokens.text_dim));
-        for name in self.workspaces.names() {
-            let active = name == self.workspaces.active;
-            if ui.radio(active, &name).clicked()
-                && self.dispatch_workspace_mutation(crate::commands::AppCommand::ActivateWorkspace, serde_json::json!({ "name": name })).is_some()
-            {
-                self.reconcile_focused_panel();
-            }
-        }
-        ui.separator();
-        ui.label(RichText::new("Panels").small().color(self.tokens.text_dim));
-        for panel in crate::workspace::PanelId::ALL {
-            if let Some(ws) = self.workspaces.current() {
-                let mut shown = ws.is_visible(panel);
-                if ui.checkbox(&mut shown, panel.label()).changed() {
-                    self.set_workspace_panel_visible(panel, shown);
-                }
-            }
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.workspace_name_input).hint_text("Workspace name").desired_width(120.0));
-            if ui.button("Save As").clicked() {
-                let name = self.workspace_name_input.clone();
-                if self.dispatch_workspace_mutation(crate::commands::AppCommand::SaveWorkspaceAs, serde_json::json!({ "name": name })).is_some() {
-                    self.workspace_name_input.clear();
-                    self.reconcile_focused_panel();
-                }
-            }
-        });
-        if ui.button("Rename Active").clicked() {
-            let name = self.workspace_name_input.clone();
-            if self.dispatch_workspace_mutation(crate::commands::AppCommand::RenameWorkspace, serde_json::json!({ "name": name })).is_some() {
-                self.workspace_name_input.clear();
-                self.reconcile_focused_panel();
-            }
-        }
-        if ui.button("Reset Active").clicked()
-            && let Some(default_workspace) = self.default_workspace_for_reset()
-            && self
-                .dispatch_workspace_mutation(
-                    crate::commands::AppCommand::ResetWorkspace,
-                    serde_json::json!({ "defaultWorkspace": default_workspace }),
-                )
-                .is_some()
-        {
-            self.reconcile_focused_panel();
-        }
-        if ui.button("Delete Active").clicked()
-            && self.dispatch_workspace_mutation(crate::commands::AppCommand::DeleteWorkspace, serde_json::json!({})).is_some()
-        {
-            self.reconcile_focused_panel();
         }
     }
 
@@ -908,7 +1088,7 @@ impl EncoderCraftApp {
                 })
             });
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save workspaces: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save workspaces: {error}", &[("error", &error)]));
             } else {
                 self.last_saved_workspaces = Some(self.workspaces.clone());
             }
@@ -925,7 +1105,7 @@ impl EncoderCraftApp {
                 Ok(()) => self.last_saved_shortcuts = Some(self.workspace_shortcuts.clone()),
                 Err(error) => {
                     log::error!("could not save keyboard shortcuts: {error}");
-                    self.conversion_status = Some(format!("Could not save keyboard shortcuts: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not save keyboard shortcuts: {error}", &[("error", &error)]));
                 }
             }
         }
@@ -937,7 +1117,7 @@ impl EncoderCraftApp {
                     .map_err(|error| error.to_string())
             });
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save preferences: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save preferences: {error}", &[("error", &error)]));
             } else {
                 self.last_saved_prefs = Some(self.prefs_state.prefs.clone());
             }
@@ -949,7 +1129,7 @@ impl EncoderCraftApp {
                 serde_json::json!({ "favorites": self.media_state.model.favorites }),
             );
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save favorite folders: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save favorite folders: {error}", &[("error", &error.to_string())]));
             } else {
                 self.last_saved_favorites = Some(self.media_state.model.favorites.clone());
             }
@@ -958,7 +1138,7 @@ impl EncoderCraftApp {
             let result =
                 self.engine_commands.dispatch(&self.queue_mgr, "watch.set_folders", serde_json::json!({ "folders": self.watch_state.configs }));
             if let Err(error) = result {
-                self.conversion_status = Some(format!("Could not save watch folders: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not save watch folders: {error}", &[("error", &error.to_string())]));
             } else {
                 self.last_saved_watch = Some(self.watch_state.configs.clone());
             }
@@ -970,7 +1150,9 @@ impl EncoderCraftApp {
         let prev_in = self.preview_state.transport.in_point;
         let prev_out = self.preview_state.transport.out_point;
 
-        render_preview_panel(ui, &mut self.preview_state, job, output_ready, &self.tokens);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            render_preview_panel(ui, &mut self.preview_state, job, output_ready, &self.tokens);
+        });
 
         // Persist In/Out trim changes back to the selected job in QueueManager
         if let Some(spec) = job
@@ -995,18 +1177,38 @@ impl EncoderCraftApp {
         if self.prefs_state.prefs.remove_finished_on_exit {
             let _ = self.queue_mgr.clear_completed_jobs();
         }
+        self.updater.start_pending_update();
     }
 
     /// Renders the complete application frame inside an egui Ui.
     pub fn render(&mut self, ui: &mut Ui) {
-        if !self.fonts_installed {
-            crate::fonts::install(ui.ctx());
-            crate::fonts::check_static_glyphs(ui.ctx());
-            self.fonts_installed = true;
+        // The interface language: the `language` preference, `auto` following the operating system's.
+        let lang = crate::i18n::resolve(&self.prefs_state.prefs.language);
+        crate::i18n::set_current(lang);
+        let code = crate::i18n::code(lang);
+        if self.fonts_language != Some(code) {
+            crate::fonts::install(ui.ctx(), code);
+            if self.fonts_language.is_none() {
+                crate::fonts::check_static_glyphs(ui.ctx());
+            }
+            self.fonts_language = Some(code);
         }
+        // A `System` choice follows the OS's light or dark mode, read as the craft-ui runtime reads it, so the
+        // app's panels and the runtime's parts always agree.
+        self.tokens = Tokens::for_brightness(self.brightness.resolve(crate::theme::system_is_dark(ui.ctx())));
         apply_theme(ui.ctx(), &self.tokens);
+        // The file dialogs that answered since the last frame, before anything asks for another.
+        self.run_file_dialog_answers(ui.ctx());
+        let layout = crate::theme::interface_layout(crate::i18n::is_rtl_lang(lang));
+        ui.scope_builder(egui::UiBuilder::new().layout(layout), |ui| self.render_interface(ui));
+    }
+
+    fn render_interface(&mut self, ui: &mut Ui) {
+        self.run_pending_menu_commands();
 
         let ctx = ui.ctx().clone();
+        self.answer_later_launches(&ctx);
+        self.serve_control(&ctx);
         if self.prefs_state.shortcut_recording.is_none() {
             self.handle_workspace_shortcuts(&ctx);
             for cmd in self.workspace_shortcuts.triggered_commands(&ctx) {
@@ -1048,32 +1250,7 @@ impl EncoderCraftApp {
             }
             ui.horizontal_centered(|ui| {
                 ui.add_space(style.leading_inset());
-                let state = self.command_state();
-                let mut chosen = None;
-                for menu in crate::commands::Menu::ALL {
-                    ui.menu_button(menu.label(), |ui| {
-                        for info in crate::commands::menu_commands(menu) {
-                            if info.separator_before {
-                                ui.separator();
-                            }
-                            let mut button = egui::Button::new(info.label);
-                            let shortcut_text = self.workspace_shortcuts.command_display(info.command);
-                            if let Some(shortcut) = shortcut_text {
-                                button = button.shortcut_text(shortcut);
-                            }
-                            if ui.add_enabled(info.command.enabled(&state), button).clicked() {
-                                chosen = Some(info.command);
-                                ui.close();
-                            }
-                        }
-                        if menu == crate::commands::Menu::Window {
-                            self.window_menu(ui);
-                        }
-                    });
-                }
-                if let Some(cmd) = chosen {
-                    self.run_command(cmd);
-                }
+                self.menu_bar_ui(ui);
             });
             bar_rect
         });
@@ -1090,9 +1267,12 @@ impl EncoderCraftApp {
                 let watch_count = self.watch_state.configs.iter().filter(|c| c.enabled).count();
 
                 ui.label(
-                    RichText::new(format!("Queue: {} jobs ({} finished) · Watch Folders: {} active", jobs.len(), completed_count, watch_count))
-                        .small()
-                        .color(self.tokens.text_dim),
+                    RichText::new(crate::i18n::fill(
+                        "Queue: {jobs} jobs ({finished} finished) · Watch Folders: {watching} active",
+                        &[("jobs", &jobs.len().to_string()), ("finished", &completed_count.to_string()), ("watching", &watch_count.to_string())],
+                    ))
+                    .small()
+                    .color(self.tokens.text_dim),
                 );
                 if let Some(message) = &self.conversion_status {
                     ui.separator();
@@ -1100,7 +1280,7 @@ impl EncoderCraftApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Pure Rust · Memory Safe · Parity Ready").small().color(self.tokens.text_dim));
+                    ui.label(RichText::new(tl!("Pure Rust · Memory Safe · Parity Ready")).small().color(self.tokens.text_dim));
                 });
             });
         });
@@ -1122,7 +1302,10 @@ impl EncoderCraftApp {
                     let out = first.with_file_name("stitched_sequence.mp4");
                     match QueueManager::build_stitched_job_spec(paths, out, "Match Source - High Bitrate".into()) {
                         Ok(spec) => self.submit_job_for_review(spec),
-                        Err(error) => self.conversion_status = Some(format!("Could not prepare stitched job: {error}")),
+                        Err(error) => {
+                            self.conversion_status =
+                                Some(crate::i18n::fill("Could not prepare stitched job: {error}", &[("error", &error.to_string())]))
+                        }
                     }
                 }
             } else {
@@ -1256,13 +1439,33 @@ impl EncoderCraftApp {
 
         // 7. About Dialog
         if self.show_about_dialog {
-            egui::Window::new("About encoderCraft").collapsible(false).resizable(false).open(&mut self.show_about_dialog).show(&ctx, |ui| {
+            egui::Window::new(tl!("About encoderCraft")).collapsible(false).resizable(false).open(&mut self.show_about_dialog).show(&ctx, |ui| {
                 ui.heading(format!("encoderCraft {}", env!("CARGO_PKG_VERSION")));
-                ui.label("A pure-Rust, universal media transcoding & batch queue system.");
-                ui.label("Designed for seamless ArtCraft upstream integration.");
+                ui.label(tl!("A pure-Rust, universal media transcoding & batch queue system."));
+                ui.label(tl!("Designed for seamless ArtCraft upstream integration."));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Clean-Room Adobe Media Encoder Parity").strong());
+                ui.label(RichText::new(tl!("Clean-Room Adobe Media Encoder Parity")).strong());
             });
+        }
+
+        self.render_help_windows(&ctx);
+
+        // 8. In-App Updater (`craft-update`): its dialogs run on craft-ui's dialog host, after the app's own UI.
+        crate::updates_ui::tick(self, &ctx);
+        crate::updates_ui::show(self, &ctx);
+        self.dialogs.run(ui);
+        // What the panels asked for this frame; the desktop app shows it after the frame.
+        self.take_panel_dialog_requests();
+    }
+
+    /// Help ▸ System Compatibility Report's window, and what came of Help ▸ Reveal Log Files.
+    fn render_help_windows(&mut self, ctx: &egui::Context) {
+        crate::help::render_system_report(ctx, &mut self.system_report);
+        if let Some(outcome) = self.log_reveal.as_ref().and_then(|receiver| receiver.try_recv().ok()) {
+            self.log_reveal = None;
+            if let Err(error) = outcome {
+                self.conversion_status = Some(crate::i18n::fill("Could not show the log files: {error}", &[("error", &error)]));
+            }
         }
     }
 
@@ -1280,7 +1483,7 @@ impl EncoderCraftApp {
                     ui.horizontal(|ui| {
                         icons::icon_label(ui, icons::Icon::Check, 15.0, self.tokens.status_completed);
                         ui.label(
-                            RichText::new("All batch transcode queue jobs completed successfully!").color(self.tokens.status_completed).strong(),
+                            RichText::new(tl!("All batch transcode queue jobs completed successfully!")).color(self.tokens.status_completed).strong(),
                         );
                     });
                 });
@@ -1289,42 +1492,30 @@ impl EncoderCraftApp {
             }
         }
         if is_hovering {
-            ui.label(RichText::new("Drop media onto the workspace to add it to the queue.").small().color(self.tokens.accent_primary));
+            ui.label(RichText::new(tl!("Drop media onto the workspace to add it to the queue.")).small().color(self.tokens.accent_primary));
         }
 
         let Some(workspace) = self.workspaces.current() else {
-            ui.label(RichText::new("No workspace is available.").color(self.tokens.status_failed));
+            ui.label(RichText::new(tl!("No workspace is available.")).color(self.tokens.status_failed));
             return;
         };
-        let layout = workspace.dock.layout.clone();
-        let visible_panels = layout.panels().into_iter().copied().collect();
-        let mut style = DockStyle::from_ui(ui);
-        style.tab_height = 24.0;
-        style.gap = 2.0;
-        style.min_pane = 120.0;
-        style.background = self.tokens.bg_panel;
-        style.tab_background = self.tokens.bg_panel_darker;
-        style.active_background = self.tokens.bg_surface_active;
-        style.text = self.tokens.text_primary;
-        style.inactive_text = self.tokens.text_secondary;
-        style.border = egui::Stroke::new(1.0, self.tokens.border_subtle);
-        style.accent = self.tokens.accent_primary;
-        style.font = egui::FontId::proportional(11.0);
+        let dock_arc: Arc<DockWorkspace<crate::workspace::PanelId>> = Arc::new(workspace.dock.clone());
+        let visible_panels = dock_arc.layout().panels().into_iter().copied().collect();
+        let specs = Arc::clone(&self.panel_specs);
 
         let mut content = EncoderDockContent { app: self, inspect_job, selected_job, output_ready, visible_panels, visibility_changes: Vec::new() };
-        let output =
-            DockArea::new(egui::Id::unique("encodercraft-dock-area")).float_bounds(ui.max_rect()).show_content(ui, &layout, &style, &mut content);
+        let output = DockArea::new("Panels", Bind::given(dock_arc), specs.as_ref(), &mut content, DockConfig::default()).show(ui);
         let visibility_changes = std::mem::take(&mut content.visibility_changes);
         drop(content);
 
         if let Some(error) = output.error {
-            self.conversion_status = Some(format!("Workspace layout could not be rendered: {error}"));
+            self.conversion_status = Some(format!("Workspace layout could not be rendered: {:?}", error.error));
         }
         let mut focused_panel_closed = false;
         for action in &output.actions {
             match action {
-                DockAction::Activate { panel } => self.focused_panel = *panel,
-                DockAction::Close { panel } if *panel == self.focused_panel => focused_panel_closed = true,
+                DockAction::Activate { panel, .. } => self.focused_panel = *panel,
+                DockAction::Close { panel, .. } if *panel == self.focused_panel => focused_panel_closed = true,
                 _ => {}
             }
         }
@@ -1348,10 +1539,11 @@ impl EncoderCraftApp {
         if focused_panel_closed {
             self.reconcile_focused_panel();
         }
-        for window in output.window_files {
-            for dropped in window.dropped {
-                let path = dropped.path().to_path_buf();
-                if !path.as_os_str().is_empty() {
+        for dropped in output.window_files {
+            for file in dropped.files {
+                if let Some(path) = file.path
+                    && !path.as_os_str().is_empty()
+                {
                     self.add_file_job(path);
                 }
             }
@@ -1366,15 +1558,19 @@ impl EncoderCraftApp {
             ShutdownAction::Idle => {}
             ShutdownAction::Countdown { remaining_secs } => {
                 let mut cancel = false;
-                egui::Window::new("Auto Computer Shutdown").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
-                    ctx,
-                    |ui| {
-                        ui.label(format!("The queue has finished. This computer shuts down in {remaining_secs} s."));
-                        if ui.button("Cancel Shutdown").clicked() {
+                egui::Window::new(tl!("Auto Computer Shutdown"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.label(crate::i18n::fill(
+                            "The queue has finished. This computer shuts down in {seconds} s.",
+                            &[("seconds", &remaining_secs.to_string())],
+                        ));
+                        if ui.button(tl!("Cancel Shutdown")).clicked() {
                             cancel = true;
                         }
-                    },
-                );
+                    });
                 if cancel {
                     self.shutdown_watch.cancel();
                 }
@@ -1389,7 +1585,7 @@ impl EncoderCraftApp {
         }
         if let Some(err) = self.shutdown_error.clone() {
             let mut open = true;
-            egui::Window::new("Shutdown failed").open(&mut open).show(ctx, |ui| {
+            egui::Window::new(tl!("Shutdown failed")).open(&mut open).show(ctx, |ui| {
                 ui.label(err);
             });
             if !open {
@@ -1442,7 +1638,7 @@ impl EncoderCraftApp {
                 });
             }
             Err(error) => {
-                self.conversion_status = Some(format!("Could not queue job: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not queue job: {error}", &[("error", &error.to_string())]));
             }
         }
     }
@@ -1464,7 +1660,7 @@ impl EncoderCraftApp {
                 });
             }
             Err(error) => {
-                self.conversion_status = Some(format!("Could not update job: {error}"));
+                self.conversion_status = Some(crate::i18n::fill("Could not update job: {error}", &[("error", &error.to_string())]));
             }
         }
     }
@@ -1473,24 +1669,24 @@ impl EncoderCraftApp {
         let Some(pending) = self.pending_conversion_approvals.front_mut() else { return };
         let mut open = true;
         let mut action = None;
-        egui::Window::new("Approve Lossy Conversion")
+        egui::Window::new(tl!("Approve Lossy Conversion"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("This output requires irreversible video changes:");
+                ui.label(tl!("This output requires irreversible video changes:"));
                 ui.add_space(4.0);
                 for conversion in &pending.conversions {
                     ui.label(RichText::new(conversion.description()).small().color(self.tokens.text_secondary));
                 }
                 ui.add_space(8.0);
-                ui.checkbox(&mut pending.remember_choice, "Don't ask again for these exact format pairs");
+                ui.checkbox(&mut pending.remember_choice, tl!("Don't ask again for these exact format pairs"));
                 ui.horizontal(|ui| {
-                    if ui.button("Refuse").clicked() {
+                    if ui.button(tl!("Refuse")).clicked() {
                         action = Some(false);
                     }
-                    if ui.button("Allow").clicked() {
+                    if ui.button(tl!("Allow")).clicked() {
                         action = Some(true);
                     }
                 });
@@ -1513,7 +1709,7 @@ impl EncoderCraftApp {
                         .map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
-                    self.conversion_status = Some(format!("Could not save conversion choice: {error}"));
+                    self.conversion_status = Some(crate::i18n::fill("Could not save conversion choice: {error}", &[("error", &error)]));
                     return;
                 }
             }
@@ -1542,19 +1738,28 @@ impl EncoderCraftApp {
             };
             if self.dispatch_engine_command_value(command_id, params).is_some() {
                 self.conversion_status = Some(if pending.existing_job_id.is_some() {
-                    "Lossy conversion approved; job settings updated.".into()
+                    tl!("Lossy conversion approved; job settings updated.").into()
                 } else {
-                    "Lossy conversion approved and queued.".into()
+                    tl!("Lossy conversion approved and queued.").into()
                 });
             }
         } else {
             self.conversion_status = Some(if pending.remember_choice {
-                "Conversion refused; choice saved for these format pairs.".into()
+                tl!("Conversion refused; choice saved for these format pairs.").into()
             } else {
-                "Conversion refused; job was not queued.".into()
+                tl!("Conversion refused; job was not queued.").into()
             });
         }
         self.pending_conversion_approvals.pop_front();
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PlainData)]
+struct EncoderPanelSpecs;
+
+impl PanelSpecs<crate::workspace::PanelId> for EncoderPanelSpecs {
+    fn spec(&self, panel: &crate::workspace::PanelId) -> PanelSpec {
+        PanelSpec::new(crate::i18n::tl!(panel.label()))
     }
 }
 
@@ -1567,8 +1772,8 @@ struct EncoderDockContent<'a, 'b> {
     visibility_changes: Vec<(crate::workspace::PanelId, bool)>,
 }
 
-impl DockContent<crate::workspace::PanelId> for EncoderDockContent<'_, '_> {
-    fn body(&mut self, ui: &mut Ui, panel: &crate::workspace::PanelId) {
+impl DockPanels<crate::workspace::PanelId> for EncoderDockContent<'_, '_> {
+    fn body(&mut self, panel: &crate::workspace::PanelId, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         use crate::workspace::PanelId;
 
         ui.push_id(*panel, |ui| {
@@ -1662,33 +1867,7 @@ impl DockContent<crate::workspace::PanelId> for EncoderDockContent<'_, '_> {
         });
     }
 
-    fn logical_label(&self, panel: &crate::workspace::PanelId) -> String {
-        panel.label().into()
-    }
-
-    fn paint_icon(&mut self, painter: &egui::Painter, rect: egui::Rect, panel: &crate::workspace::PanelId, color: egui::Color32) -> bool {
-        let icon = match panel {
-            crate::workspace::PanelId::MediaBrowser | crate::workspace::PanelId::WatchFolders => icons::Icon::Folder,
-            crate::workspace::PanelId::Presets => icons::Icon::Preset,
-            crate::workspace::PanelId::Queue => icons::Icon::ListView,
-            crate::workspace::PanelId::Preview => icons::Icon::Info,
-            crate::workspace::PanelId::Encoding => icons::Icon::Sliders,
-        };
-        icons::paint(painter, rect, icon, color);
-        true
-    }
-
-    fn group_header_width(
-        &self,
-        _panels: &[crate::workspace::PanelId],
-        _active: &crate::workspace::PanelId,
-        _floating: bool,
-        _strip_width: f32,
-    ) -> f32 {
-        28.0
-    }
-
-    fn group_header(&mut self, ui: &mut Ui, _panels: &[crate::workspace::PanelId], _active: &crate::workspace::PanelId, _floating: bool) {
+    fn group_header(&mut self, _panels: &[crate::workspace::PanelId], _active: usize, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         ui.menu_button("☰", |ui| {
             for panel in crate::workspace::PanelId::ALL {
                 let mut visible = self.visible_panels.contains(&panel);
@@ -1719,6 +1898,20 @@ mod tests {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(input, |ui| app.handle_workspace_shortcuts(ui.ctx()));
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn craft_ui_root_follows_the_theme_choice_not_the_runtime_default() {
+        let mut app = EncoderCraftApp::new(Arc::new(QueueManager::new_in_memory()), Arc::new(Mutex::new(PresetRegistry::default())));
+        let runtime_default = craft_ui::runtime::env::RootEnv::default().mode;
+        for (choice, theme) in [(Brightness::Dark, "Dark"), (Brightness::Light, "Light"), (Brightness::System, "System")] {
+            app.set_brightness(choice);
+            assert_eq!(app.root_env().mode, choice.mode(), "{choice:?}");
+            assert_eq!(app.prefs_state.prefs.theme, theme);
+            assert_eq!(EncoderCraftApp::brightness_from_theme(theme), choice, "a saved {theme:?} loads back");
+        }
+        app.set_brightness(Brightness::Dark);
+        assert_ne!(app.root_env().mode, runtime_default, "a dark theme must not leave craft-ui parts in the runtime's light default");
     }
 
     #[test]
@@ -1794,5 +1987,75 @@ mod tests {
 
         let jobs = app.queue_mgr.list_jobs();
         assert_eq!(jobs.len(), 2, "Should have queued both clip1.mp3 and track1.wav, ignoring notes.txt");
+    }
+
+    #[test]
+    fn the_window_menu_bar_leads_with_the_app_icon() {
+        fn walk(shape: &egui::Shape, transform: egui::emath::TSTransform, pictures: &mut Vec<egui::Rect>, labels: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, transform, pictures, labels)),
+                egui::Shape::PaintChunk(shapes) => {
+                    shapes.iter().for_each(|clipped| {
+                        walk(&clipped.shape, transform * clipped.transform_after_tessellation, pictures, labels);
+                    });
+                }
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => pictures.push(transform * mesh.calc_bounds()),
+                // The label's line box, which the menu centres in the bar.
+                egui::Shape::Text(text) => labels.push(transform * text.galley.rect.translate(text.pos.to_vec2())),
+                _ => {}
+            }
+        }
+        let mut app = EncoderCraftApp::new(Arc::new(QueueManager::new_in_memory()), Arc::new(Mutex::new(PresetRegistry::default())));
+        let ctx = egui::Context::default();
+        crate::install_ui_runtime(&ctx);
+        let (mut pictures, mut labels) = (Vec::new(), Vec::new());
+        // The first frame lays the bar out; the second paints the rasterised icon.
+        for _ in 0..2 {
+            crate::prepare_ui_frame(&ctx, app.root_env());
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                // As the window's top bar holds it.
+                ui.allocate_ui(egui::vec2(800.0, crate::titlebar::BAR_HEIGHT), |ui| ui.horizontal_centered(|ui| app.menu_bar_ui(ui)));
+            });
+            out.textures_delta.clear();
+            (pictures, labels) = (Vec::new(), Vec::new());
+            for clipped in &out.shapes {
+                walk(&clipped.shape, clipped.transform_after_tessellation, &mut pictures, &mut labels);
+            }
+        }
+        let [icon] = pictures[..] else { panic!("the bar paints one picture, the app icon: {pictures:?}") };
+        assert!(icon.width() > 8.0 && (icon.width() - icon.height()).abs() < 0.5, "the icon is a square tile: {icon:?}");
+        assert!(icon.min.x >= 4.0, "the icon keeps clear of the window's edge: {icon:?}");
+        assert!(!labels.is_empty(), "the bar shows its menus");
+        for label in &labels {
+            assert!(label.min.x >= icon.max.x, "the menus follow the icon: {label:?} starts left of {icon:?}");
+            let off = (label.center().y - icon.center().y).abs();
+            assert!(off <= 1.0, "the icon sits level with the menus, {off} pt off: {icon:?} beside {label:?}");
+        }
+    }
+
+    #[test]
+    fn test_check_for_updates_command_drives_updater_without_network() {
+        let mut app = EncoderCraftApp::new(Arc::new(QueueManager::new_in_memory()), Arc::new(Mutex::new(PresetRegistry::default())))
+            .with_updater_source(Arc::new(|| Ok(None)));
+        app.run_command(crate::commands::AppCommand::CheckForUpdates);
+        assert!(app.check_updates_requested);
+
+        let ctx = egui::Context::default();
+        crate::install_ui_runtime(&ctx);
+        // The check runs on a thread: give it up to five seconds, so a loaded machine doesn't fail the test.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            app.prepare_frame(&ctx);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.render(ui));
+            out.textures_delta.clear();
+            let done = matches!(app.updater.status(), craft_update::updater::Status::UpToDate)
+                && app.dialogs.is_open::<craft_update::stack_dialogs::UpdateCheckDialog>();
+            if done || std::time::Instant::now() > deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(app.updater.status(), &craft_update::updater::Status::UpToDate);
+        assert!(app.dialogs.is_open::<craft_update::stack_dialogs::UpdateCheckDialog>(), "the outcome shows in craft-update's window");
     }
 }
