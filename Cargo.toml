@@ -104,9 +104,9 @@ craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "3509e5
 craft-ipc = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b", features = ["ui"] }
+craft-scopes = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 
 # Official ArtCraft repositories remaining prior to upstream consolidation
-filmcraft-scopes = { git = "https://github.com/storytold/filmcraft", rev = "ac8fd46fbc95ad433514cb418032291938c9f542" }
 filmcraft-media = { git = "https://github.com/storytold/filmcraft", rev = "ac8fd46fbc95ad433514cb418032291938c9f542" }
 filmcraft-codecs = { git = "https://github.com/storytold/filmcraft", rev = "ac8fd46fbc95ad433514cb418032291938c9f542" }
 filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "ac8fd46fbc95ad433514cb418032291938c9f542" }
