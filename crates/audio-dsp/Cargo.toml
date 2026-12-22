@@ -18,7 +18,7 @@ serde_json = { workspace = true }
 miniz_oxide = { workspace = true }
 thiserror = { workspace = true }
 audio2mp3-core = "0.2.0"
-oxideav-vorbis = "0.0.13"
+oxideav-vorbis = "0.0.14"
 
 [dev-dependencies]
 tempfile = { workspace = true }
