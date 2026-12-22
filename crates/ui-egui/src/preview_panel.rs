@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use encodercraft_core::{CraftJobSpec, SourceDescriptor};
 
+use crate::i18n::tl;
 use crate::icons;
 use crate::monitor_geom::{self, ACTION_SAFE, TITLE_SAFE, ZoomMode};
 use crate::output_render::OutputRender;
@@ -270,7 +271,7 @@ fn paint_slot(painter: &egui::Painter, rect: Rect, slot: &Slot, clip: Option<Rec
     if let Some(tex) = &slot.texture {
         painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
     } else {
-        let text = slot.message.clone().unwrap_or_else(|| "Loading…".to_string());
+        let text = slot.message.clone().unwrap_or_else(|| tl!("Loading…").to_string());
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), tokens.text_dim);
     }
 }
@@ -686,11 +687,11 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
 
     crate::theme::vertical(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.heading(RichText::new("Preview Monitor").size(15.0));
+            ui.heading(RichText::new(tl!("Preview Monitor")).size(15.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut state.mode, PreviewMode::SideBySideSplit, "A/B Split");
-                ui.selectable_value(&mut state.mode, PreviewMode::Output, "Output");
-                ui.selectable_value(&mut state.mode, PreviewMode::Source, "Source");
+                ui.selectable_value(&mut state.mode, PreviewMode::SideBySideSplit, tl!("A/B Split"));
+                ui.selectable_value(&mut state.mode, PreviewMode::Output, tl!("Output"));
+                ui.selectable_value(&mut state.mode, PreviewMode::Source, tl!("Source"));
             });
         });
         view_tools(ui, state, job);
@@ -777,13 +778,15 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
         });
 
         let caption = match (&state.mode, job) {
-            (_, None) => "No Active Clip Selected".to_string(),
-            (PreviewMode::Output, Some(_)) => state.output.path().map(|p| p.display().to_string()).unwrap_or_else(|| "Output not rendered".into()),
+            (_, None) => tl!("No Active Clip Selected").to_string(),
+            (PreviewMode::Output, Some(_)) => {
+                state.output.path().map(|p| p.display().to_string()).unwrap_or_else(|| tl!("Output not rendered").into())
+            }
             (_, Some(_)) => state.source.summary.clone().unwrap_or_default(),
         };
         ui.label(RichText::new(caption).small().color(tokens.text_dim));
         if let Some(err) = &state.render_error {
-            ui.label(RichText::new(format!("Preview render failed: {err}")).small().color(tokens.status_failed));
+            ui.label(RichText::new(crate::i18n::fill("Preview render failed: {error}", &[("error", err)])).small().color(tokens.status_failed));
         }
     });
 }
@@ -935,7 +938,10 @@ fn paint_document_preview(
         painter.text(
             Pos2::new(paper_rect.center().x, frame_rect.bottom() - 12.0),
             egui::Align2::CENTER_CENTER,
-            format!("Page {} of {}", doc.current_page + 1, doc.total_pages),
+            crate::i18n::fill(
+                "Page {current} of {total}",
+                &[("current", &(doc.current_page + 1).to_string()), ("total", &doc.total_pages.to_string())],
+            ),
             egui::FontId::proportional(11.0),
             tokens.text_primary,
         );
@@ -998,7 +1004,7 @@ fn paint_document_preview(
     painter.text(
         Pos2::new(paper_rect.center().x, paper_rect.bottom() - 12.0),
         egui::Align2::CENTER_CENTER,
-        format!("Page {} of {}", doc.current_page + 1, doc.total_pages),
+        crate::i18n::fill("Page {current} of {total}", &[("current", &(doc.current_page + 1).to_string()), ("total", &doc.total_pages.to_string())]),
         egui::FontId::proportional(10.0),
         Color32::from_rgb(110, 115, 125),
     );
@@ -1027,7 +1033,7 @@ fn paint_vector_preview(ctx: &egui::Context, painter: &egui::Painter, frame_rect
         painter.text(
             frame_rect.center(),
             egui::Align2::CENTER_CENTER,
-            format!("Vector Graphic: {}", vec_prev.format_name),
+            crate::i18n::fill("Vector Graphic: {format}", &[("format", &vec_prev.format_name)]),
             egui::FontId::proportional(13.0),
             tokens.text_dim,
         );
@@ -1187,14 +1193,14 @@ fn paint_3d_viewport(painter: &egui::Painter, frame_rect: Rect, response: &egui:
     painter.text(
         frame_rect.left_top() + Vec2::new(8.0, 8.0),
         egui::Align2::LEFT_TOP,
-        format!("3D Viewport ({})", spatial.format_name),
+        crate::i18n::fill("3D Viewport ({format})", &[("format", &spatial.format_name)]),
         egui::FontId::proportional(11.0),
         tokens.text_primary,
     );
     painter.text(
         frame_rect.right_top() + Vec2::new(-8.0, 8.0),
         egui::Align2::RIGHT_TOP,
-        if spatial.wireframe { "Wireframe" } else { "Shaded" },
+        if spatial.wireframe { tl!("Wireframe") } else { tl!("Shaded") },
         egui::FontId::proportional(10.0),
         tokens.text_dim,
     );
@@ -1204,9 +1210,9 @@ fn paint_output(painter: &egui::Painter, frame_rect: Rect, state: &PreviewState,
     if state.output.texture.is_some() {
         paint_slot(painter, frame_rect, &state.output, None, tokens);
     } else if state.render.is_some() {
-        painter.text(frame_rect.center(), egui::Align2::CENTER_CENTER, "Rendering preview…", egui::FontId::proportional(12.0), tokens.text_dim);
+        painter.text(frame_rect.center(), egui::Align2::CENTER_CENTER, tl!("Rendering preview…"), egui::FontId::proportional(12.0), tokens.text_dim);
     } else {
-        let msg = state.output.message.clone().unwrap_or_else(|| "Output has not been rendered yet".into());
+        let msg = state.output.message.clone().unwrap_or_else(|| tl!("Output has not been rendered yet").into());
         painter.text(frame_rect.center(), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(12.0), tokens.text_dim);
     }
 }
@@ -1239,59 +1245,66 @@ fn view_tools(ui: &mut Ui, state: &mut PreviewState, job: Option<&CraftJobSpec>)
     ui.horizontal_wrapped(|ui| {
         egui::ComboBox::from_id_salt("preview-zoom")
             .selected_text(match state.zoom {
-                ZoomMode::Fit => "Fit".to_string(),
+                ZoomMode::Fit => tl!("Fit").to_string(),
                 ZoomMode::Actual => "100%".to_string(),
                 ZoomMode::Scale(s) => format!("{:.0}%", s * 100.0),
             })
             .width(64.0)
             .show_ui(ui, |ui| {
-                for (label, mode) in [("Fit", ZoomMode::Fit), ("100%", ZoomMode::Actual), ("200%", ZoomMode::Scale(2.0))] {
+                for (label, mode) in [(tl!("Fit"), ZoomMode::Fit), ("100%", ZoomMode::Actual), ("200%", ZoomMode::Scale(2.0))] {
                     if ui.selectable_label(state.zoom == mode, label).clicked() {
                         state.zoom = mode;
                         state.pan = Vec2::ZERO;
                     }
                 }
             });
-        ui.checkbox(&mut state.safe_margins, "Safe margins");
+        ui.checkbox(&mut state.safe_margins, tl!("Safe margins"));
         egui::ComboBox::from_id_salt("preview-guide")
-            .selected_text(state.guide.and_then(|i| GUIDES.get(i)).map(|(n, _)| *n).unwrap_or("No guide"))
+            .selected_text(state.guide.and_then(|i| GUIDES.get(i)).map(|(n, _)| *n).unwrap_or(tl!("No guide")))
             .width(70.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut state.guide, None, "No guide");
+                ui.selectable_value(&mut state.guide, None, tl!("No guide"));
                 for (i, (name, _)) in GUIDES.iter().enumerate() {
                     ui.selectable_value(&mut state.guide, Some(i), *name);
                 }
             });
-        egui::ComboBox::from_id_salt("preview-scope").selected_text(state.scope.label()).width(100.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("preview-scope").selected_text(tl!(state.scope.label())).width(100.0).show_ui(ui, |ui| {
             for mode in ScopeMode::ALL {
-                ui.selectable_value(&mut state.scope, mode, mode.label());
+                ui.selectable_value(&mut state.scope, mode, tl!(mode.label()));
             }
         });
         if state.mode != PreviewMode::Source
             && let Some(job) = job
         {
             let busy = state.render.is_some();
-            if ui.add_enabled(!busy, egui::Button::new(if busy { "Rendering…" } else { "Render output frame" })).clicked() {
+            if ui.add_enabled(!busy, egui::Button::new(if busy { tl!("Rendering…") } else { tl!("Render output frame") })).clicked() {
                 state.start_render(job);
             }
         }
         if let Some(ref mut universal) = state.universal_media {
             match universal {
                 UniversalMediaState::Document(doc) => {
-                    if ui.button("◀ Prev Page").on_hover_text("Previous Page (PageUp)").clicked() {
+                    if ui.button(tl!("◀ Prev Page")).on_hover_text(tl!("Previous Page (PageUp)")).clicked() {
                         doc.prev_page();
                     }
-                    ui.label(RichText::new(format!("Page {} of {}", doc.current_page + 1, doc.total_pages)).small().strong());
-                    if ui.button("Next Page ▶").on_hover_text("Next Page (PageDown)").clicked() {
+                    ui.label(
+                        RichText::new(crate::i18n::fill(
+                            "Page {current} of {total}",
+                            &[("current", &(doc.current_page + 1).to_string()), ("total", &doc.total_pages.to_string())],
+                        ))
+                        .small()
+                        .strong(),
+                    );
+                    if ui.button(tl!("Next Page ▶")).on_hover_text(tl!("Next Page (PageDown)")).clicked() {
                         doc.next_page();
                     }
                 }
                 UniversalMediaState::Spatial3D(spatial) => {
-                    let label = if spatial.wireframe { "Mode: Wireframe" } else { "Mode: Shaded" };
-                    if ui.button(label).on_hover_text("Toggle Wireframe / Shaded View").clicked() {
+                    let label = if spatial.wireframe { tl!("Mode: Wireframe") } else { tl!("Mode: Shaded") };
+                    if ui.button(label).on_hover_text(tl!("Toggle Wireframe / Shaded View")).clicked() {
                         spatial.wireframe = !spatial.wireframe;
                     }
-                    if ui.button("Reset Orbit").on_hover_text("Reset 3D Viewport Camera").clicked() {
+                    if ui.button(tl!("Reset Orbit")).on_hover_text(tl!("Reset 3D Viewport Camera")).clicked() {
                         spatial.reset_camera();
                     }
                     ui.label(RichText::new(format!("{} verts · {} tris", spatial.vertex_count, spatial.face_count)).small());
@@ -1321,14 +1334,14 @@ fn transport_bar(ui: &mut Ui, state: &mut PreviewState, tokens: &Tokens) {
         }
     });
     ui.horizontal(|ui| {
-        if icons::button(ui, icons::Icon::StepBack, 22.0, false, tokens, "Previous Frame (Left Arrow)").clicked() {
+        if icons::button(ui, icons::Icon::StepBack, 22.0, false, tokens, tl!("Previous Frame (Left Arrow)")).clicked() {
             state.transport.step(-1);
         }
         let play_icon = if state.transport.is_playing() { icons::Icon::Pause } else { icons::Icon::Play };
-        if icons::button(ui, play_icon, 22.0, state.transport.is_playing(), tokens, "Play / Pause (Space); J / K / L shuttle").clicked() {
+        if icons::button(ui, play_icon, 22.0, state.transport.is_playing(), tokens, tl!("Play / Pause (Space); J / K / L shuttle")).clicked() {
             state.transport.toggle_play(now);
         }
-        if icons::button(ui, icons::Icon::StepFwd, 22.0, false, tokens, "Next Frame (Right Arrow)").clicked() {
+        if icons::button(ui, icons::Icon::StepFwd, 22.0, false, tokens, tl!("Next Frame (Right Arrow)")).clicked() {
             state.transport.step(1);
         }
         let rate = state.transport.rate();
@@ -1336,25 +1349,25 @@ fn transport_bar(ui: &mut Ui, state: &mut PreviewState, tokens: &Tokens) {
             ui.label(RichText::new(format!("{rate:+.0}x")).small().color(tokens.text_dim));
         }
         ui.separator();
-        if ui.button("[ Set In").on_hover_text("Mark In point (I)").clicked() {
+        if ui.button(tl!("[ Set In")).on_hover_text(tl!("Mark In point (I)")).clicked() {
             state.transport.set_in();
         }
-        if ui.button("] Set Out").on_hover_text("Mark Out point (O)").clicked() {
+        if ui.button(tl!("] Set Out")).on_hover_text(tl!("Mark Out point (O)")).clicked() {
             state.transport.set_out();
         }
-        if ui.button("Clear Range").on_hover_text("Reset In/Out range").clicked() {
+        if ui.button(tl!("Clear Range")).on_hover_text(tl!("Reset In/Out range")).clicked() {
             state.transport.clear_range();
         }
-        ui.checkbox(&mut state.transport.loop_range, "Loop");
+        ui.checkbox(&mut state.transport.loop_range, tl!("Loop"));
         if let Some(inp) = state.transport.in_point {
-            ui.label(RichText::new(format!("In: {inp}")).small().color(tokens.text_dim));
+            ui.label(RichText::new(crate::i18n::fill("In: {frame}", &[("frame", &inp.to_string())])).small().color(tokens.text_dim));
         }
         if let Some(outp) = state.transport.out_point {
-            ui.label(RichText::new(format!("Out: {outp}")).small().color(tokens.text_dim));
+            ui.label(RichText::new(crate::i18n::fill("Out: {frame}", &[("frame", &outp.to_string())])).small().color(tokens.text_dim));
         }
         ui.separator();
         let mute_icon = if state.transport.muted { icons::Icon::Mute } else { icons::Icon::Speaker };
-        let mute_tooltip = if state.transport.muted { "Unmute Audio" } else { "Mute Audio" };
+        let mute_tooltip = if state.transport.muted { tl!("Unmute Audio") } else { tl!("Mute Audio") };
         if icons::button(ui, mute_icon, 20.0, state.transport.muted, tokens, mute_tooltip).clicked() {
             state.transport.toggle_mute();
         }
