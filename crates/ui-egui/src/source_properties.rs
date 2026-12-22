@@ -11,6 +11,7 @@ use std::time::Duration;
 use egui::{RichText, Ui};
 use encodercraft_source::{MediaProbe, MediaReader};
 
+use crate::i18n::tl;
 use crate::theme::Tokens;
 
 /// Format duration in seconds into `HH:MM:SS:FF` or `HH:MM:SS` string.
@@ -113,7 +114,7 @@ impl SourcePropertiesState {
                 self.probe = Some(probe);
             }
             Err(err) => {
-                self.error_message = Some(format!("Could not probe essence: {err}"));
+                self.error_message = Some(crate::i18n::fill("Could not probe essence: {error}", &[("error", &err.to_string())]));
                 self.probe = None;
             }
         }
@@ -178,7 +179,7 @@ pub fn render_source_properties_dialog(ctx: &egui::Context, state: &mut SourcePr
     }
 
     let mut is_open = state.is_open;
-    let window_title = format!("Source Properties — {}", state.source_name);
+    let window_title = crate::i18n::fill("Source Properties — {name}", &[("name", &state.source_name)]);
 
     egui::Window::new(window_title).open(&mut is_open).resizable(true).collapsible(false).default_width(540.0).default_height(480.0).show(
         ctx,
@@ -198,30 +199,30 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
 
     egui::ScrollArea::vertical().id_salt("source_properties_essence_scroll_area").max_height(400.0).show(ui, |ui| {
         // --- 1. File Essence Group ---
-        egui::CollapsingHeader::new(RichText::new("File & Container Essence").strong()).default_open(true).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(tl!("File & Container Essence")).strong()).default_open(true).show(ui, |ui| {
             egui::Grid::new("file_essence_grid").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                ui.label(RichText::new("File Name:").color(tokens.text_dim));
+                ui.label(RichText::new(tl!("File Name:")).color(tokens.text_dim));
                 ui.label(&state.source_name);
                 ui.end_row();
 
                 if let Some(ref path) = state.source_path {
-                    ui.label(RichText::new("Full Path:").color(tokens.text_dim));
+                    ui.label(RichText::new(tl!("Full Path:")).color(tokens.text_dim));
                     ui.label(path.display().to_string());
                     ui.end_row();
                 }
 
                 if let Some(size) = state.file_size {
-                    ui.label(RichText::new("File Size:").color(tokens.text_dim));
+                    ui.label(RichText::new(tl!("File Size:")).color(tokens.text_dim));
                     ui.label(format_bytes(size));
                     ui.end_row();
                 }
 
                 if let Some(ref probe) = state.probe {
-                    ui.label(RichText::new("Container Format:").color(tokens.text_dim));
+                    ui.label(RichText::new(tl!("Container Format:")).color(tokens.text_dim));
                     ui.label(&probe.container);
                     ui.end_row();
 
-                    ui.label(RichText::new("Media Type:").color(tokens.text_dim));
+                    ui.label(RichText::new(tl!("Media Type:")).color(tokens.text_dim));
                     ui.label(format!("{:?}", probe.kind));
                     ui.end_row();
                 }
@@ -233,50 +234,50 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
         // --- 2. Video Essence Group ---
         if let Some(ref probe) = state.probe {
             if let Some(ref v) = probe.video {
-                egui::CollapsingHeader::new(RichText::new("Video Stream Essence").strong()).default_open(true).show(ui, |ui| {
+                egui::CollapsingHeader::new(RichText::new(tl!("Video Stream Essence")).strong()).default_open(true).show(ui, |ui| {
                     egui::Grid::new("video_essence_grid").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                        ui.label(RichText::new("Codec:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Codec:")).color(tokens.text_dim));
                         ui.label(&v.codec);
                         ui.end_row();
 
-                        ui.label(RichText::new("Frame Dimensions:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Frame Dimensions:")).color(tokens.text_dim));
                         ui.label(format!("{} × {} ({})", v.width, v.height, aspect_ratio_str(v.width, v.height)));
                         ui.end_row();
 
-                        ui.label(RichText::new("Pixel Aspect Ratio:").color(tokens.text_dim));
-                        ui.label("1.0 (Square Pixels)");
+                        ui.label(RichText::new(tl!("Pixel Aspect Ratio:")).color(tokens.text_dim));
+                        ui.label(tl!("1.0 (Square Pixels)"));
                         ui.end_row();
 
-                        ui.label(RichText::new("Frame Rate:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Frame Rate:")).color(tokens.text_dim));
                         ui.label(format!("{:.3} fps ({}/{})", v.frame_rate.as_f64(), v.frame_rate.num, v.frame_rate.den));
                         ui.end_row();
 
-                        ui.label(RichText::new("Pixel Format & Depth:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Pixel Format & Depth:")).color(tokens.text_dim));
                         ui.label(format!("{} ({}-bit)", v.pixel_format, v.bit_depth));
                         ui.end_row();
 
-                        ui.label(RichText::new("Color Primaries:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Color Primaries:")).color(tokens.text_dim));
                         ui.label(format!("{:?}", v.color_space.primaries));
                         ui.end_row();
 
-                        ui.label(RichText::new("Transfer Function:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Transfer Function:")).color(tokens.text_dim));
                         ui.label(format!("{:?}", v.color_space.transfer));
                         ui.end_row();
 
-                        ui.label(RichText::new("Matrix Coefficients:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Matrix Coefficients:")).color(tokens.text_dim));
                         ui.label(format!("{:?}", v.color_space.matrix));
                         ui.end_row();
 
-                        ui.label(RichText::new("Color Range:").color(tokens.text_dim));
+                        ui.label(RichText::new(tl!("Color Range:")).color(tokens.text_dim));
                         ui.label(format!("{:?}", v.color_space.range));
                         ui.end_row();
 
-                        ui.label(RichText::new("Alpha Channel:").color(tokens.text_dim));
-                        ui.label(if v.has_alpha { "Present (Straight Alpha)" } else { "None" });
+                        ui.label(RichText::new(tl!("Alpha Channel:")).color(tokens.text_dim));
+                        ui.label(if v.has_alpha { tl!("Present (Straight Alpha)") } else { tl!("None") });
                         ui.end_row();
 
                         if let Some(bps) = v.bitrate {
-                            ui.label(RichText::new("Average Bitrate:").color(tokens.text_dim));
+                            ui.label(RichText::new(tl!("Average Bitrate:")).color(tokens.text_dim));
                             ui.label(format!("{:.2} Mbps", bps as f64 / 1_000_000.0));
                             ui.end_row();
                         }
@@ -288,23 +289,27 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
 
             // --- 3. Audio Essence Group ---
             if !probe.audio.is_empty() {
-                egui::CollapsingHeader::new(RichText::new("Audio Stream Essence").strong()).default_open(true).show(ui, |ui| {
+                egui::CollapsingHeader::new(RichText::new(tl!("Audio Stream Essence")).strong()).default_open(true).show(ui, |ui| {
                     for (idx, a) in probe.audio.iter().enumerate() {
-                        ui.label(RichText::new(format!("Track #{}", idx + 1)).strong().color(tokens.accent_primary));
+                        ui.label(
+                            RichText::new(crate::i18n::fill("Track #{index}", &[("index", &(idx + 1).to_string())]))
+                                .strong()
+                                .color(tokens.accent_primary),
+                        );
                         egui::Grid::new(format!("audio_grid_{idx}")).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                            ui.label(RichText::new("Codec:").color(tokens.text_dim));
+                            ui.label(RichText::new(tl!("Codec:")).color(tokens.text_dim));
                             ui.label(&a.codec);
                             ui.end_row();
 
-                            ui.label(RichText::new("Sample Rate:").color(tokens.text_dim));
+                            ui.label(RichText::new(tl!("Sample Rate:")).color(tokens.text_dim));
                             ui.label(format!("{} Hz", a.sample_rate));
                             ui.end_row();
 
-                            ui.label(RichText::new("Channel Layout:").color(tokens.text_dim));
-                            ui.label(format!("{} ({})", a.channels, channel_layout_label(a.channels)));
+                            ui.label(RichText::new(tl!("Channel Layout:")).color(tokens.text_dim));
+                            ui.label(format!("{} ({})", a.channels, tl!(channel_layout_label(a.channels))));
                             ui.end_row();
 
-                            ui.label(RichText::new("Bit Depth:").color(tokens.text_dim));
+                            ui.label(RichText::new(tl!("Bit Depth:")).color(tokens.text_dim));
                             ui.label(a.bits_per_sample.map(|b| format!("{b}-bit")).unwrap_or_else(|| "16-bit".into()));
                             ui.end_row();
                         });
@@ -316,22 +321,22 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
             ui.add_space(8.0);
 
             // --- 4. Timing & Timecode Group ---
-            egui::CollapsingHeader::new(RichText::new("Timing & Timecode").strong()).default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new(RichText::new(tl!("Timing & Timecode")).strong()).default_open(true).show(ui, |ui| {
                 egui::Grid::new("timing_grid").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                    ui.label(RichText::new("Duration:").color(tokens.text_dim));
+                    ui.label(RichText::new(tl!("Duration:")).color(tokens.text_dim));
                     ui.label(format!("{} ({:.2} s)", format_time_seconds(probe.duration_seconds), probe.duration_seconds));
                     ui.end_row();
 
                     if let Some(start_tc) = probe.start_timecode_frames {
-                        ui.label(RichText::new("Start Timecode Frames:").color(tokens.text_dim));
-                        ui.label(format!("{start_tc} frames"));
+                        ui.label(RichText::new(tl!("Start Timecode Frames:")).color(tokens.text_dim));
+                        ui.label(crate::i18n::fill("{count} frames", &[("count", &start_tc.to_string())]));
                         ui.end_row();
                     }
 
                     if let Some(ref v) = probe.video {
                         let total_frames = (probe.duration_seconds * v.frame_rate.as_f64()).round() as u64;
-                        ui.label(RichText::new("Total Frames:").color(tokens.text_dim));
-                        ui.label(format!("{total_frames} frames"));
+                        ui.label(RichText::new(tl!("Total Frames:")).color(tokens.text_dim));
+                        ui.label(crate::i18n::fill("{count} frames", &[("count", &total_frames.to_string())]));
                         ui.end_row();
                     }
                 });
@@ -344,19 +349,19 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
 
     // --- Footer Action Bar ---
     ui.horizontal(|ui| {
-        if ui.button("📋 Copy Information").on_hover_text("Copy formatted technical metadata to system clipboard").clicked() {
+        if ui.button(tl!("📋 Copy Information")).on_hover_text(tl!("Copy formatted technical metadata to system clipboard")).clicked() {
             let summary = state.generate_copy_summary();
             ui.ctx().copy_text(summary);
         }
 
         if let Some(ref path) = state.source_path
-            && ui.button("Reveal in File Manager").clicked()
+            && ui.button(tl!("Reveal in File Manager")).clicked()
         {
             reveal_in_default_file_manager(path);
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Close").clicked() {
+            if ui.button(tl!("Close")).clicked() {
                 state.is_open = false;
             }
         });

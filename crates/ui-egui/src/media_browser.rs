@@ -418,7 +418,7 @@ pub fn render_media_browser(
     }
 
     // 1. Top Navigation & Filter Bar
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add_enabled_ui(state.model.can_back(), |ui| {
             if ui.button("<").on_hover_text(tl!("Back")).clicked() {
                 state.model.back();
