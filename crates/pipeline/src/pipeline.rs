@@ -605,6 +605,7 @@ impl TranscodePipeline {
             | ContainerType::AdobeIllustratorAi
             | ContainerType::ArtcraftVectorcraft
             | ContainerType::WindowsMetafile => self.execute_vector_transcode(target, start_time)?,
+            ContainerType::Pdf if self.is_vector_source() => self.execute_vector_transcode(target, start_time)?,
             ContainerType::Pdf | ContainerType::Docx | ContainerType::Markdown | ContainerType::Html => {
                 self.execute_document_pdf(target, start_time)?
             }
@@ -3038,7 +3039,8 @@ pub fn target_pixel_format(target: &OutputTarget) -> Result<PixelFormat, Encoder
         VideoCodecKind::DnxHd => PixelFormat::Yuv422p,
         VideoCodecKind::Ffv1 => target.video.pixel_format.unwrap_or(PixelFormat::Rgb8),
         VideoCodecKind::Mpeg2 => target.video.pixel_format.unwrap_or(PixelFormat::Yuv420p),
-        VideoCodecKind::Mpeg4Sp | VideoCodecKind::H264 | VideoCodecKind::Vp9 | VideoCodecKind::Mjpeg | VideoCodecKind::Gif => PixelFormat::Yuv420p,
+        VideoCodecKind::Gif => PixelFormat::Rgba8,
+        VideoCodecKind::Mpeg4Sp | VideoCodecKind::H264 | VideoCodecKind::Vp9 | VideoCodecKind::Mjpeg => PixelFormat::Yuv420p,
     };
     if let Some(requested) = target.video.pixel_format
         && requested != output
@@ -4756,5 +4758,56 @@ mod frame_naming_tests {
         assert_eq!(FrameNaming::parse(Path::new("a_%d.jpg")).unwrap().path(12), Path::new("a_12.jpg"));
         assert!(FrameNaming::parse(Path::new("plain.png")).is_none());
         assert!(FrameNaming::parse(Path::new("bad_%s.png")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod blackbox_regression_tests {
+    use super::*;
+    use encodercraft_core::{ClientInfo, CraftJobSpec, JobPriority, SourceDescriptor, StartPolicy};
+
+    #[test]
+    fn gif_target_accepts_rgba8_pixel_format() {
+        let mut target = OutputTarget {
+            target_id: "gif-t1".into(),
+            output_path: PathBuf::from("out.gif"),
+            preset_name: "Animated GIF 720p (Web Optimized)".into(),
+            container: ContainerType::AnimatedGif,
+            ..Default::default()
+        };
+        target.video.codec = Some("gif".to_string());
+        target.video.pixel_format = Some(PixelFormat::Rgba8);
+        assert_eq!(target_pixel_format(&target).unwrap(), PixelFormat::Rgba8);
+    }
+
+    #[test]
+    fn svg_source_transcodes_to_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("shape.svg");
+        let dst = dir.path().join("shape.pdf");
+        std::fs::write(
+            &src,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect x=\"0\" y=\"0\" width=\"64\" height=\"64\" fill=\"#204080\"/></svg>\n",
+        )
+        .unwrap();
+        let spec = CraftJobSpec {
+            version: "1.0".into(),
+            job_id: "svg-pdf-regression".into(),
+            client_info: ClientInfo { app_name: "test".into(), app_version: "1.0".into(), pid: 1, user_notes: None },
+            priority: JobPriority::Normal,
+            start_policy: StartPolicy::AutoStart,
+            source: SourceDescriptor::File { path: src, start_tick: None, duration_ticks: None, timebase: None },
+            targets: vec![OutputTarget {
+                target_id: "pdf-t1".into(),
+                output_path: dst.clone(),
+                preset_name: "Print-Ready PDF/X-4".into(),
+                container: ContainerType::Pdf,
+                ..Default::default()
+            }],
+        };
+        let pipeline = TranscodePipeline::new(spec);
+        pipeline.execute().unwrap();
+        let bytes = std::fs::read(&dst).unwrap();
+        assert!(bytes.starts_with(b"%PDF"), "expected PDF header, got {:?}", &bytes[..bytes.len().min(8)]);
     }
 }

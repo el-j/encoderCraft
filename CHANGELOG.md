@@ -4,7 +4,7 @@ All notable changes to `encoderCraft` are documented here. The project adheres t
 
 ---
 
-## [0.1.0-beta.3] - 2026-12-10
+## [0.1.0-beta.3] - 2026-12-22
 
 Beta 3 aligns `encoderCraft` with the Craft suite platform upgrades (`storytold/craft-libs`, `craft-i18n`, `craft-menu`, `craft-settings`, `craft-dialogs`, `craft-update`, `craft-scopes`), adds full automation and multi-instance desktop integration, hardens shared-memory safety, and speeds up CI and test execution.
 
@@ -16,8 +16,9 @@ Beta 3 aligns `encoderCraft` with the Craft suite platform upgrades (`storytold/
 
 ### Internationalization (i18n), RTL & Fonts
 
-- **System Language & Multi-Panel Translation (#381, #385, #406, #409, #412, #413):** Added `craft-i18n` build-time catalog integration (`CRAFT_I18N_DIR` / `CRAFT_I18N_REQUIRED`), live Language preference, command-ID translation lookup (`tid`), and `tl!`-wrapped labels across menus, dialogs, queue, inspector, watch folders, browsers, and status bar.
+- **System Language & Multi-Panel Translation (#381, #385, #406, #409, #412, #413):** Added `craft-i18n` build-time catalog integration (`CRAFT_I18N_DIR` / `CRAFT_I18N_REQUIRED`), live Language preference, command-ID translation lookup (`tid`), and `tl!`-wrapped labels across menus, dialogs, queue, inspector, preview monitor, preset editor, source properties, watch folders, browsers, and status bar.
 - **RTL Layout Mirroring & Multi-Script Font Fallbacks (#411):** Enabled automatic RTL layout mirroring (`RootEnv`), legacy locale aliases (`iw`, `ji`, `in`), Hebrew locale support, and Japanese/Hebrew fallback font selection; pinned the updated `craft-fonts` ref on CI and FreeBSD workflows (#420).
+- **Narrow-Pane Toolbar Wrapping:** Wrapped the Media Browser navigation/filter toolbar cleanly so `Hidden` and `+ New Folder` remain accessible on narrower panes.
 
 ### Automation, CLI/Desktop Handoff & Reliability
 
@@ -26,6 +27,7 @@ Beta 3 aligns `encoderCraft` with the Craft suite platform upgrades (`storytold/
 - **MCP Workspace Containment (#369):** Enforced mandatory `--automation-read-root` and `--automation-write-root` flags on `encodercraft-cli mcp`, refusing file access outside authorized roots.
 - **Shared-Memory Hardening & Security Docs (#414, #416, #417):** Contained `iceoryx2` cleanup panic boundaries in `encodercraft-shared-stream` and added a private vulnerability reporting policy (`SECURITY.md`).
 - **One Integration Binary per Crate (#375, #377, #391, #423):** Consolidated all 35 integration test files into `tests/it/main.rs` across 17 crates and enabled parallel side-by-side execution in `cargo xtask test`, cutting CI test link/run time significantly.
+- **Linux Runtime Package Dependencies (#432):** Declared `dlopen`'d X11, Wayland, and `libxkbcommon-x11` runtime libraries in `packaging/linux/nfpm.yaml` `deb.depends` and 64-bit soname `rpm.depends` so package managers install them automatically on fresh systems.
 
 ---
 

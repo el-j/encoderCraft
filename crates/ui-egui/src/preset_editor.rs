@@ -14,6 +14,7 @@ use encodercraft_engine::{QueueManager, cmd::CommandRegistry};
 use encodercraft_geom::ScaleMode;
 use encodercraft_presets::{EncodingPreset, MatchSourceOr, PresetAudioSettings, PresetCategory, PresetVideoSettings};
 
+use crate::i18n::tl;
 use crate::theme::Tokens;
 
 /// UI state for the preset editor modal window.
@@ -80,7 +81,7 @@ impl PresetEditorState {
     pub fn save(&mut self, commands: &CommandRegistry, queue_mgr: &Arc<QueueManager>) -> bool {
         let trimmed_name = self.name.trim();
         if trimmed_name.is_empty() {
-            self.error_message = Some("Preset name cannot be empty".into());
+            self.error_message = Some(tl!("Preset name cannot be empty").into());
             return false;
         }
 
@@ -143,7 +144,7 @@ impl PresetEditorState {
                 true
             }
             Err(error) => {
-                self.error_message = Some(format!("Failed to save preset: {error}"));
+                self.error_message = Some(crate::i18n::fill("Failed to save preset: {error}", &[("error", &error.to_string())]));
                 false
             }
         }
@@ -163,9 +164,11 @@ pub fn render_preset_editor(
     }
 
     let mut is_open = state.is_open;
-    Window::new(RichText::new("Preset Settings - Create Encoding Preset").strong()).open(&mut is_open).default_width(520.0).resizable(false).show(
-        ctx,
-        |ui| {
+    Window::new(RichText::new(tl!("Preset Settings - Create Encoding Preset")).strong())
+        .open(&mut is_open)
+        .default_width(520.0)
+        .resizable(false)
+        .show(ctx, |ui| {
             crate::theme::vertical(ui, |ui| {
                 if let Some(ref err) = state.error_message {
                     ui.colored_label(tokens.status_failed, err);
@@ -174,54 +177,54 @@ pub fn render_preset_editor(
 
                 // General metadata
                 ui.group(|ui| {
-                    ui.heading(RichText::new("Preset Details").size(14.0));
+                    ui.heading(RichText::new(tl!("Preset Details")).size(14.0));
                     ui.add_space(4.0);
 
                     ui.horizontal(|ui| {
-                        ui.label("Name:");
+                        ui.label(tl!("Name:"));
                         ui.text_edit_singleline(&mut state.name);
                     });
 
                     ui.horizontal(|ui| {
-                        ui.label("Description:");
+                        ui.label(tl!("Description:"));
                         ui.text_edit_singleline(&mut state.description);
                     });
 
                     ui.horizontal(|ui| {
-                        ui.label("Format Container:");
+                        ui.label(tl!("Format Container:"));
                         egui::ComboBox::from_id_salt("editor_container_box").selected_text(format!("{:?}", state.container)).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut state.container, ContainerType::IsoBmffMp4, "MP4 (H.264/HEVC/AV1)");
-                            ui.selectable_value(&mut state.container, ContainerType::QuickTimeMov, "QuickTime MOV (ProRes/DNxHR)");
-                            ui.selectable_value(&mut state.container, ContainerType::MatroskaMkv, "Matroska MKV");
-                            ui.selectable_value(&mut state.container, ContainerType::WebM, "WebM (VP9/AV1/Opus)");
-                            ui.selectable_value(&mut state.container, ContainerType::MxfOp1a, "MXF OP1a (SMPTE Broadcast)");
-                            ui.selectable_value(&mut state.container, ContainerType::MxfOpAtom, "MXF OP-Atom (Avid NLE)");
+                            ui.selectable_value(&mut state.container, ContainerType::IsoBmffMp4, tl!("MP4 (H.264/HEVC/AV1)"));
+                            ui.selectable_value(&mut state.container, ContainerType::QuickTimeMov, tl!("QuickTime MOV (ProRes/DNxHR)"));
+                            ui.selectable_value(&mut state.container, ContainerType::MatroskaMkv, tl!("Matroska MKV"));
+                            ui.selectable_value(&mut state.container, ContainerType::WebM, tl!("WebM (VP9/AV1/Opus)"));
+                            ui.selectable_value(&mut state.container, ContainerType::MxfOp1a, tl!("MXF OP1a (SMPTE Broadcast)"));
+                            ui.selectable_value(&mut state.container, ContainerType::MxfOpAtom, tl!("MXF OP-Atom (Avid NLE)"));
                             ui.separator();
-                            ui.selectable_value(&mut state.container, ContainerType::Wave, "Broadcast Wave (WAV)");
-                            ui.selectable_value(&mut state.container, ContainerType::Flac, "FLAC Lossless Audio");
-                            ui.selectable_value(&mut state.container, ContainerType::Aiff, "AIFF Audio");
-                            ui.selectable_value(&mut state.container, ContainerType::OggAudio, "Ogg Opus Audio");
-                            ui.selectable_value(&mut state.container, ContainerType::Mp3, "MP3 Audio");
+                            ui.selectable_value(&mut state.container, ContainerType::Wave, tl!("Broadcast Wave (WAV)"));
+                            ui.selectable_value(&mut state.container, ContainerType::Flac, tl!("FLAC Lossless Audio"));
+                            ui.selectable_value(&mut state.container, ContainerType::Aiff, tl!("AIFF Audio"));
+                            ui.selectable_value(&mut state.container, ContainerType::OggAudio, tl!("Ogg Opus Audio"));
+                            ui.selectable_value(&mut state.container, ContainerType::Mp3, tl!("MP3 Audio"));
                             ui.separator();
-                            ui.selectable_value(&mut state.container, ContainerType::Png, "PNG Image");
-                            ui.selectable_value(&mut state.container, ContainerType::Jpeg, "JPEG Image");
-                            ui.selectable_value(&mut state.container, ContainerType::WebP, "WebP Image");
-                            ui.selectable_value(&mut state.container, ContainerType::Tiff, "TIFF 16-bit Image");
-                            ui.selectable_value(&mut state.container, ContainerType::OpenExr, "OpenEXR HDR Image");
-                            ui.selectable_value(&mut state.container, ContainerType::Bmp, "BMP Image");
-                            ui.selectable_value(&mut state.container, ContainerType::StillSequence, "Still Image Sequence");
-                            ui.selectable_value(&mut state.container, ContainerType::AnimatedGif, "Animated GIF");
+                            ui.selectable_value(&mut state.container, ContainerType::Png, tl!("PNG Image"));
+                            ui.selectable_value(&mut state.container, ContainerType::Jpeg, tl!("JPEG Image"));
+                            ui.selectable_value(&mut state.container, ContainerType::WebP, tl!("WebP Image"));
+                            ui.selectable_value(&mut state.container, ContainerType::Tiff, tl!("TIFF 16-bit Image"));
+                            ui.selectable_value(&mut state.container, ContainerType::OpenExr, tl!("OpenEXR HDR Image"));
+                            ui.selectable_value(&mut state.container, ContainerType::Bmp, tl!("BMP Image"));
+                            ui.selectable_value(&mut state.container, ContainerType::StillSequence, tl!("Still Image Sequence"));
+                            ui.selectable_value(&mut state.container, ContainerType::AnimatedGif, tl!("Animated GIF"));
                             ui.separator();
-                            ui.selectable_value(&mut state.container, ContainerType::Svg, "SVG Vector");
-                            ui.selectable_value(&mut state.container, ContainerType::Pdf, "PDF Document");
-                            ui.selectable_value(&mut state.container, ContainerType::Docx, "DOCX Document");
-                            ui.selectable_value(&mut state.container, ContainerType::Idml, "IDML Package");
+                            ui.selectable_value(&mut state.container, ContainerType::Svg, tl!("SVG Vector"));
+                            ui.selectable_value(&mut state.container, ContainerType::Pdf, tl!("PDF Document"));
+                            ui.selectable_value(&mut state.container, ContainerType::Docx, tl!("DOCX Document"));
+                            ui.selectable_value(&mut state.container, ContainerType::Idml, tl!("IDML Package"));
                             ui.separator();
-                            ui.selectable_value(&mut state.container, ContainerType::Gltf, "glTF 2.0 / GLB 3D");
-                            ui.selectable_value(&mut state.container, ContainerType::Usdz, "USDZ 3D Scene");
-                            ui.selectable_value(&mut state.container, ContainerType::Obj, "Wavefront OBJ 3D");
-                            ui.selectable_value(&mut state.container, ContainerType::Stl, "Binary STL 3D");
-                            ui.selectable_value(&mut state.container, ContainerType::Ply, "Stanford PLY 3D");
+                            ui.selectable_value(&mut state.container, ContainerType::Gltf, tl!("glTF 2.0 / GLB 3D"));
+                            ui.selectable_value(&mut state.container, ContainerType::Usdz, tl!("USDZ 3D Scene"));
+                            ui.selectable_value(&mut state.container, ContainerType::Obj, tl!("Wavefront OBJ 3D"));
+                            ui.selectable_value(&mut state.container, ContainerType::Stl, tl!("Binary STL 3D"));
+                            ui.selectable_value(&mut state.container, ContainerType::Ply, tl!("Stanford PLY 3D"));
                         });
                     });
                 });
@@ -230,51 +233,51 @@ pub fn render_preset_editor(
 
                 // Video Settings
                 ui.group(|ui| {
-                    ui.checkbox(&mut state.include_video, RichText::new("Export Video").strong());
+                    ui.checkbox(&mut state.include_video, RichText::new(tl!("Export Video")).strong());
                     if state.include_video {
                         ui.add_space(4.0);
 
                         ui.horizontal(|ui| {
-                            ui.label("Video Codec:");
+                            ui.label(tl!("Video Codec:"));
                             egui::ComboBox::from_id_salt("editor_vcodec_box").selected_text(&state.video_codec).show_ui(ui, |ui| {
                                 ui.selectable_value(&mut state.video_codec, "H.264".into(), "H.264 (AVC)");
                                 ui.selectable_value(&mut state.video_codec, "HEVC".into(), "HEVC (H.265)");
-                                ui.selectable_value(&mut state.video_codec, "ProRes".into(), "Apple ProRes 422 / 4444");
-                                ui.selectable_value(&mut state.video_codec, "DNxHR".into(), "Avid DNxHR (SMPTE VC-3)");
+                                ui.selectable_value(&mut state.video_codec, "ProRes".into(), tl!("Apple ProRes 422 / 4444"));
+                                ui.selectable_value(&mut state.video_codec, "DNxHR".into(), tl!("Avid DNxHR (SMPTE VC-3)"));
                                 ui.selectable_value(&mut state.video_codec, "AV1".into(), "AOMedia AV1");
                                 ui.selectable_value(&mut state.video_codec, "VP9".into(), "Google VP9");
-                                ui.selectable_value(&mut state.video_codec, "MJPEG".into(), "Motion JPEG");
+                                ui.selectable_value(&mut state.video_codec, "MJPEG".into(), tl!("Motion JPEG"));
                             });
                         });
 
-                        ui.checkbox(&mut state.match_source_dims, "Match Source Resolution");
+                        ui.checkbox(&mut state.match_source_dims, tl!("Match Source Resolution"));
                         if !state.match_source_dims {
                             ui.horizontal(|ui| {
-                                ui.label("Width:");
+                                ui.label(tl!("Width:"));
                                 ui.add(egui::DragValue::new(&mut state.width).range(160..=7680));
-                                ui.label("Height:");
+                                ui.label(tl!("Height:"));
                                 ui.add(egui::DragValue::new(&mut state.height).range(120..=4320));
                             });
                         }
 
-                        ui.checkbox(&mut state.match_source_fps, "Match Source Frame Rate");
+                        ui.checkbox(&mut state.match_source_fps, tl!("Match Source Frame Rate"));
                         if !state.match_source_fps {
                             ui.horizontal(|ui| {
-                                ui.label("FPS:");
+                                ui.label(tl!("FPS:"));
                                 egui::ComboBox::from_id_salt("editor_fps_box").selected_text(format!("{}/{}", state.fps_num, state.fps_den)).show_ui(
                                     ui,
                                     |ui| {
-                                        ui.selectable_value(&mut state.fps_num, 24, "24 fps");
-                                        ui.selectable_value(&mut state.fps_num, 25, "25 fps (PAL)");
-                                        ui.selectable_value(&mut state.fps_num, 30, "30 fps");
-                                        ui.selectable_value(&mut state.fps_num, 60, "60 fps");
+                                        ui.selectable_value(&mut state.fps_num, 24, tl!("24 fps"));
+                                        ui.selectable_value(&mut state.fps_num, 25, tl!("25 fps (PAL)"));
+                                        ui.selectable_value(&mut state.fps_num, 30, tl!("30 fps"));
+                                        ui.selectable_value(&mut state.fps_num, 60, tl!("60 fps"));
                                     },
                                 );
                             });
                         }
 
                         ui.horizontal(|ui| {
-                            ui.label("Target Bitrate (kbps):");
+                            ui.label(tl!("Target Bitrate (kbps):"));
                             ui.add(egui::DragValue::new(&mut state.bitrate_kbps).range(500..=100_000));
                         });
                     }
@@ -284,64 +287,64 @@ pub fn render_preset_editor(
 
                 // Audio Settings
                 ui.group(|ui| {
-                    ui.checkbox(&mut state.include_audio, RichText::new("Export Audio").strong());
+                    ui.checkbox(&mut state.include_audio, RichText::new(tl!("Export Audio")).strong());
                     if state.include_audio {
                         ui.add_space(4.0);
 
                         ui.horizontal(|ui| {
-                            ui.label("Audio Codec:");
+                            ui.label(tl!("Audio Codec:"));
                             egui::ComboBox::from_id_salt("editor_acodec_box").selected_text(&state.audio_codec).show_ui(ui, |ui| {
                                 ui.selectable_value(&mut state.audio_codec, "AAC-LC".into(), "AAC-LC (FilmCraft)");
-                                ui.selectable_value(&mut state.audio_codec, "Opus".into(), "Opus Interactive Audio (IETF RFC 6716)");
-                                ui.selectable_value(&mut state.audio_codec, "PCM".into(), "Uncompressed PCM 24-bit");
-                                ui.selectable_value(&mut state.audio_codec, "FLAC".into(), "FLAC Lossless");
+                                ui.selectable_value(&mut state.audio_codec, "Opus".into(), tl!("Opus Interactive Audio (IETF RFC 6716)"));
+                                ui.selectable_value(&mut state.audio_codec, "PCM".into(), tl!("Uncompressed PCM 24-bit"));
+                                ui.selectable_value(&mut state.audio_codec, "FLAC".into(), tl!("FLAC Lossless"));
                             });
                         });
 
-                        ui.checkbox(&mut state.match_source_sample_rate, "Match Source Sample Rate");
+                        ui.checkbox(&mut state.match_source_sample_rate, tl!("Match Source Sample Rate"));
                         if !state.match_source_sample_rate {
                             ui.horizontal(|ui| {
-                                ui.label("Sample Rate:");
+                                ui.label(tl!("Sample Rate:"));
                                 egui::ComboBox::from_id_salt("editor_srate_box").selected_text(format!("{} Hz", state.sample_rate)).show_ui(
                                     ui,
                                     |ui| {
-                                        ui.selectable_value(&mut state.sample_rate, 48000, "48000 Hz (Broadcast)");
-                                        ui.selectable_value(&mut state.sample_rate, 44100, "44100 Hz (CD/Web)");
-                                        ui.selectable_value(&mut state.sample_rate, 96000, "96000 Hz (High-Res)");
+                                        ui.selectable_value(&mut state.sample_rate, 48000, tl!("48000 Hz (Broadcast)"));
+                                        ui.selectable_value(&mut state.sample_rate, 44100, tl!("44100 Hz (CD/Web)"));
+                                        ui.selectable_value(&mut state.sample_rate, 96000, tl!("96000 Hz (High-Res)"));
                                     },
                                 );
                             });
                         }
 
                         ui.horizontal(|ui| {
-                            ui.label("Channels:");
+                            ui.label(tl!("Channels:"));
                             egui::ComboBox::from_id_salt("editor_layout_box").selected_text(format!("{:?}", state.channel_layout)).show_ui(
                                 ui,
                                 |ui| {
-                                    ui.selectable_value(&mut state.channel_layout, ChannelLayout::Stereo, "Stereo (2.0)");
-                                    ui.selectable_value(&mut state.channel_layout, ChannelLayout::Mono, "Mono (1.0)");
-                                    ui.selectable_value(&mut state.channel_layout, ChannelLayout::Surround51, "5.1 Surround");
+                                    ui.selectable_value(&mut state.channel_layout, ChannelLayout::Stereo, tl!("Stereo (2.0)"));
+                                    ui.selectable_value(&mut state.channel_layout, ChannelLayout::Mono, tl!("Mono (1.0)"));
+                                    ui.selectable_value(&mut state.channel_layout, ChannelLayout::Surround51, tl!("5.1 Surround"));
                                 },
                             );
                         });
 
                         ui.horizontal(|ui| {
-                            ui.label("Loudness Target (EBU R128):");
-                            let lufs_str = state.target_lufs.map(|l| format!("{:.1} LUFS", l)).unwrap_or_else(|| "Off".into());
+                            ui.label(tl!("Loudness Target (EBU R128):"));
+                            let lufs_str = state.target_lufs.map(|l| format!("{:.1} LUFS", l)).unwrap_or_else(|| tl!("Off").into());
                             egui::ComboBox::from_id_salt("editor_lufs_box").selected_text(&lufs_str).show_ui(ui, |ui| {
-                                if ui.selectable_label(state.target_lufs.is_none(), "Off").clicked() {
+                                if ui.selectable_label(state.target_lufs.is_none(), tl!("Off")).clicked() {
                                     state.target_lufs = None;
                                 }
-                                if ui.selectable_label(state.target_lufs == Some(-14.0), "YouTube / Web (-14 LUFS)").clicked() {
+                                if ui.selectable_label(state.target_lufs == Some(-14.0), tl!("YouTube / Web (-14 LUFS)")).clicked() {
                                     state.target_lufs = Some(-14.0);
                                 }
-                                if ui.selectable_label(state.target_lufs == Some(-16.0), "Podcast (-16 LUFS)").clicked() {
+                                if ui.selectable_label(state.target_lufs == Some(-16.0), tl!("Podcast (-16 LUFS)")).clicked() {
                                     state.target_lufs = Some(-16.0);
                                 }
-                                if ui.selectable_label(state.target_lufs == Some(-23.0), "EBU R128 (-23 LUFS)").clicked() {
+                                if ui.selectable_label(state.target_lufs == Some(-23.0), tl!("EBU R128 (-23 LUFS)")).clicked() {
                                     state.target_lufs = Some(-23.0);
                                 }
-                                if ui.selectable_label(state.target_lufs == Some(-24.0), "ATSC A/85 (-24 LUFS)").clicked() {
+                                if ui.selectable_label(state.target_lufs == Some(-24.0), tl!("ATSC A/85 (-24 LUFS)")).clicked() {
                                     state.target_lufs = Some(-24.0);
                                 }
                             });
@@ -353,17 +356,16 @@ pub fn render_preset_editor(
 
                 // Action buttons
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Save Preset").strong().color(tokens.accent_primary)).clicked() {
+                    if ui.button(RichText::new(tl!("Save Preset")).strong().color(tokens.accent_primary)).clicked() {
                         let _ = state.save(commands, queue_mgr);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(tl!("Cancel")).clicked() {
                         state.is_open = false;
                         state.error_message = None;
                     }
                 });
             });
-        },
-    );
+        });
 
     state.is_open = is_open;
 }
