@@ -160,10 +160,10 @@ Based on black-box measurements of the reference Adobe Media Encoder 2026 UI, th
 
 | Platform | Adobe Media Encoder 2026 | encoderCraft | Parity Status & Notes |
 |---|---|---|---|
-| **Apple Silicon (macOS)** | Apple Metal + VideoToolbox hardware encoders. | Native VideoToolbox hardware acceleration bridge in isolated platform crate (`crates/platform`). | **100% Parity.** Ultra-fast 4K/8K H.264/HEVC/ProRes. |
-| **Nvidia Windows / Linux** | NVENC / NVDEC via proprietary CUDA drivers. | NVENC hardware encode bridge on Windows and Linux via platform crate. | **Full Parity.** |
-| **Intel / AMD** | QuickSync / Intel Media SDK. | VAAPI (Linux) and Media Foundation (Windows) hardware encoders. | **Full Parity.** |
-| **CPU Fallback** | Multi-threaded software encoders. | Pure-Rust SIMD-accelerated software codecs (`rayon`, `wide`, AVX2/NEON intrinsics). | **Superior.** 100% deterministic, zero crashes. |
+| **Apple Silicon (macOS)** | Apple Metal + VideoToolbox hardware encoders. | Planned VideoToolbox bridge quarantined in `crates/platform` (ADR 0001). | **Planned (not yet active).** Encodes with pure-Rust CPU codecs today; `detect_hardware()` records host GPU hint only. |
+| **Nvidia Windows / Linux** | NVENC / NVDEC via proprietary CUDA drivers. | Planned NVENC bridge in `crates/platform` (ADR 0001) or external provider (ADR 0002). | **Planned (not yet active).** |
+| **Intel / AMD** | QuickSync / Intel Media SDK. | Planned VA-API (Linux) and Media Foundation (Windows) bridges in `crates/platform` (ADR 0001). | **Planned (not yet active).** |
+| **CPU Fallback** | Multi-threaded software encoders. | Pure-Rust software codecs (`rayon`, `wide`, AVX2/NEON intrinsics). | **Active.** 100% deterministic, memory-safe, zero-panic. |
 
 ---
 

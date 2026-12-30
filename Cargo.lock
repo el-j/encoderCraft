@@ -2610,6 +2610,7 @@ dependencies = [
  "encodercraft-ipc",
  "encodercraft-mcp",
  "encodercraft-pipeline",
+ "encodercraft-platform",
  "encodercraft-presets",
  "encodercraft-source",
  "encodercraft-spatial-io",

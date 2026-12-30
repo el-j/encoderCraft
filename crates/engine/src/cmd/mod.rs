@@ -93,8 +93,16 @@ impl CommandRegistry {
         self.register(CommandSpec::new("queue.add", "Add Job", "Submits a new encoding job to the queue", |q, params| {
             let spec: encodercraft_core::CraftJobSpec =
                 serde_json::from_value(params).map_err(|e| EncoderError::InvalidJobSpec(format!("failed to parse job spec: {e}")))?;
+            let hw_warning = spec.targets.iter().any(|t| t.hardware_acceleration) && !encodercraft_platform::has_hardware_encoder();
             let job_id = q.submit_job(spec)?;
-            Ok(serde_json::json!({ "jobId": job_id }))
+            if hw_warning {
+                Ok(serde_json::json!({
+                    "jobId": job_id,
+                    "warnings": ["Hardware acceleration is not available in this build; encoding will use pure-Rust CPU software codecs unless an enabled external codec provider handles the target."]
+                }))
+            } else {
+                Ok(serde_json::json!({ "jobId": job_id }))
+            }
         }));
 
         self.register(CommandSpec::new(
@@ -109,8 +117,16 @@ impl CommandRegistry {
                 let approvals: Vec<crate::conversion::LossyConversionKey> =
                     serde_json::from_value(params.get("approvals").cloned().unwrap_or(Value::Array(Vec::new())))
                         .map_err(|e| EncoderError::InvalidJobSpec(format!("invalid approvals: {e}")))?;
+                let hw_warning = spec.targets.iter().any(|t| t.hardware_acceleration) && !encodercraft_platform::has_hardware_encoder();
                 let job_id = q.submit_job_with_approvals(spec, &approvals)?;
-                Ok(serde_json::json!({ "jobId": job_id }))
+                if hw_warning {
+                    Ok(serde_json::json!({
+                        "jobId": job_id,
+                        "warnings": ["Hardware acceleration is not available in this build; encoding will use pure-Rust CPU software codecs unless an enabled external codec provider handles the target."]
+                    }))
+                } else {
+                    Ok(serde_json::json!({ "jobId": job_id }))
+                }
             },
         ));
 

@@ -56,6 +56,7 @@ pub fn system_report() -> Value {
             "backend": hardware.backend.display_name(),
             "accelerated": hardware.backend.is_hardware(),
             "device": hardware.device_name,
+            "detectedGpuHint": hardware.detected_gpu_hint,
             "codecs": codecs,
             "maxWidth": hardware.max_width,
             "maxHeight": hardware.max_height,

@@ -1043,7 +1043,7 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical().id_salt("inspector_modal_tabs_scroll_area").auto_shrink([false; 2]).show(ui, |ui| match state.active_tab {
-        InspectorTab::Video => render_video_tab(ui, target, state),
+        InspectorTab::Video => render_video_tab(ui, target, state, tokens),
         InspectorTab::Composition => render_composition_tab(ui, &mut target.selection, &state.inventory),
         InspectorTab::Layout => render_layout_tab(ui, &mut target.selection, &state.inventory),
         InspectorTab::Cad => render_layers_tab(ui, tl!("CAD Layers"), &mut target.selection, &state.inventory),
@@ -1144,7 +1144,7 @@ fn render_layers_tab(ui: &mut Ui, title: &str, selection: &mut SourceSelection, 
     }
 }
 
-fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState) {
+fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState, tokens: &Tokens) {
     if target.container.media_kind().is_image()
         || matches!(
             target.container,
@@ -1516,7 +1516,24 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     ui.separator();
 
     // Hardware Acceleration & Rendering options
-    ui.checkbox(&mut target.hardware_acceleration, tl!("Hardware Acceleration (VideoToolbox / NVENC / VA-API)"));
+    if encodercraft_platform::has_hardware_encoder() {
+        ui.checkbox(&mut target.hardware_acceleration, tl!("Hardware Acceleration (VideoToolbox / NVENC / VA-API)"));
+    } else if target.hardware_acceleration {
+        ui.checkbox(&mut target.hardware_acceleration, tl!("Hardware Acceleration (Unavailable — Pure-Rust CPU active)"));
+        ui.label(
+            RichText::new(tl!(
+                "Native hardware encoder bridge is not active in this build; this target will encode using pure-Rust CPU software codecs unless an enabled external codec provider claims it."
+            ))
+            .small()
+            .color(tokens.status_paused),
+        );
+    } else {
+        let mut unavailable = false;
+        ui.add_enabled(false, egui::Checkbox::new(&mut unavailable, tl!("Hardware Acceleration (Unavailable — Pure-Rust CPU active)")))
+            .on_hover_text(tl!(
+                "Native hardware encoder bridges (VideoToolbox / NVENC / VA-API / Media Foundation) are not yet included in this build; encoding uses pure-Rust CPU codecs unless an external codec provider handles the target."
+            ));
+    }
 }
 
 fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState) {
@@ -2540,7 +2557,7 @@ mod tests {
         target.crop = Some(crop);
 
         egui::__run_test_ui(|ui| {
-            render_video_tab(ui, &mut target, &mut state);
+            render_video_tab(ui, &mut target, &mut state, &Tokens::dark());
         });
 
         assert!(target.crop.as_ref().is_some_and(|c| c.enabled && c.left == 50));
