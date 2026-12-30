@@ -828,6 +828,24 @@ impl CommandRegistry {
             },
         ));
 
+        self.register(CommandSpec::new(
+            "queue.export_settings_to_file",
+            "Export Job Settings to File",
+            "Writes the selected job specification as JSON to outputPath",
+            |q, params| {
+                let job_id = required_string(&params, "jobId")?;
+                let output_path = required_path(&params, "outputPath")?;
+                let spec = q
+                    .list_jobs()
+                    .into_iter()
+                    .find(|job| job.spec.job_id == job_id)
+                    .map(|job| job.spec)
+                    .ok_or_else(|| EncoderError::InvalidJobSpec(format!("job '{job_id}' not found in queue")))?;
+                write_json_file_atomic(&output_path, &spec)?;
+                Ok(serde_json::json!({ "jobId": job_id, "outputPath": output_path }))
+            },
+        ));
+
         self.register(CommandSpec::new("preferences.get", "Get Preferences", "Returns the application preferences", |q, _| {
             serde_json::to_value(q.app_preferences()?).map_err(|error| EncoderError::Internal(format!("failed to serialize preferences: {error}")))
         }));
@@ -861,6 +879,28 @@ impl CommandRegistry {
             |_, params| {
                 let path = required_path(&params, "path")?;
                 Ok(serde_json::json!({ "path": path }))
+            },
+        ));
+
+        self.register(CommandSpec::new("media.create_folder", "Create Media Folder", "Creates a directory at the specified path", |_, params| {
+            let path = required_path(&params, "path")?;
+            std::fs::create_dir(&path).map_err(|error| EncoderError::Io(format!("failed to create folder '{}': {error}", path.display())))?;
+            Ok(serde_json::json!({ "path": path }))
+        }));
+
+        self.register(CommandSpec::new(
+            "media.rename_item",
+            "Rename or Move Media Item",
+            "Renames or moves a file or folder from sourcePath to destinationPath",
+            |_, params| {
+                let source = required_path(&params, "sourcePath")?;
+                let destination = required_path(&params, "destinationPath")?;
+                if source != destination {
+                    std::fs::rename(&source, &destination).map_err(|error| {
+                        EncoderError::Io(format!("failed to rename '{}' to '{}': {error}", source.display(), destination.display()))
+                    })?;
+                }
+                Ok(serde_json::json!({ "sourcePath": source, "destinationPath": destination }))
             },
         ));
 

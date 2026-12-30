@@ -491,4 +491,37 @@ fn test_mcp_enforces_automation_read_and_write_roots() {
     let canon_write = std::fs::canonicalize(write_dir.path()).unwrap();
     assert_eq!(ok_post_action["postAction"]["path"], canon_write.join("errs").to_string_lossy().as_ref());
     assert_eq!(ok_post_action["defaultOutputDir"], canon_write.join("defs").to_string_lossy().as_ref());
+
+    // Newly registered filesystem-mutating commands (#451) must be confined to write_root.
+    assert_tool_refused(
+        &server,
+        40,
+        "encodercraft_execute_command",
+        json!({ "command_id": "media.create_folder", "params": { "path": outside_dir.path().join("nope").to_string_lossy() } }),
+    );
+    assert_tool_refused(
+        &server,
+        41,
+        "encodercraft_execute_command",
+        json!({ "command_id": "media.rename_item", "params": { "sourcePath": in_read.to_string_lossy(), "destinationPath": write_dir.path().join("moved.wav").to_string_lossy() } }),
+    );
+    assert_tool_refused(
+        &server,
+        42,
+        "encodercraft_execute_command",
+        json!({ "command_id": "queue.export_settings_to_file", "params": { "jobId": "missing", "outputPath": outside_dir.path().join("job.json").to_string_lossy() } }),
+    );
+    let created = call_tool(&server, 43, "encodercraft_execute_command", json!({ "command_id": "media.create_folder", "params": { "path": "sub" } }));
+    assert_eq!(std::path::PathBuf::from(created["path"].as_str().unwrap()), canon_write.join("sub"));
+    assert!(write_dir.path().join("sub").is_dir());
+    let src_in_write = write_dir.path().join("a.txt");
+    std::fs::write(&src_in_write, b"ok").unwrap();
+    let renamed = call_tool(
+        &server,
+        44,
+        "encodercraft_execute_command",
+        json!({ "command_id": "media.rename_item", "params": { "sourcePath": "a.txt", "destinationPath": "b.txt" } }),
+    );
+    assert_eq!(std::path::PathBuf::from(renamed["destinationPath"].as_str().unwrap()), canon_write.join("b.txt"));
+    assert!(write_dir.path().join("b.txt").exists());
 }

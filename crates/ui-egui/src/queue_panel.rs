@@ -1973,18 +1973,21 @@ fn render_job_context_menu(
                 }
             }
             crate::commands::AppCommand::ExportSettings => {
-                if let Some(value) = execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id })) {
+                if execute_command_info(state, commands, queue_mgr, info, serde_json::json!({ "jobId": job.spec.job_id })).is_some() {
+                    let job_id = job.spec.job_id.clone();
                     let dialog = FileDialog::save().title(tl!("Export Job Settings")).file_name("encodercraft-job.json");
                     file_dialogs::ask_for(file_dialogs::Owner::of(("export job settings", &job.spec.job_id)), dialog, move |app, paths| {
                         let Some(path) = first(paths) else {
                             return;
                         };
-                        let result = serde_json::to_vec_pretty(&value)
-                            .map_err(|error| error.to_string())
-                            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()));
+                        let result = app.engine_commands.dispatch(
+                            &app.queue_mgr,
+                            "queue.export_settings_to_file",
+                            serde_json::json!({ "jobId": job_id, "outputPath": path }),
+                        );
                         app.queue_state.status_message = Some(match result {
-                            Err(error) => crate::i18n::fill("Could not export job settings: {error}", &[("error", &error)]),
-                            Ok(()) => crate::i18n::fill("Exported job settings to {path}", &[("path", &path.display().to_string())]),
+                            Err(error) => crate::i18n::fill("Could not export job settings: {error}", &[("error", &error.to_string())]),
+                            Ok(_) => crate::i18n::fill("Exported job settings to {path}", &[("path", &path.display().to_string())]),
                         });
                     });
                 }
