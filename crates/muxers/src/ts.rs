@@ -44,6 +44,23 @@ pub struct TsMuxer<W: Write> {
     pcr_clock_ticks: u64,
     pat_interval_packets: usize,
     packets_since_pat: usize,
+    /// Annex-B parameter sets (SPS/PPS, or VPS/SPS/PPS) re-emitted in-band before every keyframe.
+    video_param_sets: Vec<u8>,
+    /// Size in bytes of the NAL length prefix of length-prefixed (AVCC/HVCC) samples.
+    video_nal_length_size: usize,
+}
+
+/// One second of head-room on the 90 kHz clock so negative B-frame DTS never underflows.
+const TS_INITIAL_OFFSET_90KHZ: i128 = 90_000;
+
+const H264_AUD: [u8; 6] = [0x00, 0x00, 0x00, 0x01, 0x09, 0xF0];
+const HEVC_AUD: [u8; 7] = [0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50];
+
+/// Rescales `ticks` of a `clock_hz` clock to the 90 kHz transport-stream clock.
+fn scale_to_90khz(ticks: i64, clock_hz: i64) -> u64 {
+    let hz = i128::from(clock_hz.max(1));
+    let scaled = TS_INITIAL_OFFSET_90KHZ + (i128::from(ticks) * 90_000) / hz;
+    u64::try_from(scaled.max(0)).unwrap_or(0)
 }
 
 impl<W: Write> TsMuxer<W> {
@@ -62,6 +79,8 @@ impl<W: Write> TsMuxer<W> {
             pcr_clock_ticks: 0,
             pat_interval_packets: 40,
             packets_since_pat: 0,
+            video_param_sets: Vec::new(),
+            video_nal_length_size: 4,
         })
     }
 
@@ -73,6 +92,9 @@ impl<W: Write> TsMuxer<W> {
             _ => STREAM_TYPE_H264,
         };
         self.video_stream_type = stream_type;
+        let (param_sets, nal_length_size) = parse_decoder_config(stream_type, &cfg.codec_private);
+        self.video_param_sets = param_sets;
+        self.video_nal_length_size = nal_length_size;
         self.video_cfg = Some(cfg.clone());
         self.write_psi_tables()?;
         Ok(0)
@@ -224,10 +246,11 @@ impl<W: Write> TsMuxer<W> {
             self.write_psi_tables()?;
         }
 
-        // Convert sample data to Annex B NAL stream if needed
-        let annex_b_data = to_annex_b(sample.data);
-        let pts_90khz = (sample.pts as u64).saturating_mul(90);
-        let dts_90khz = (sample.dts as u64).saturating_mul(90);
+        // Annex B access unit with an access unit delimiter and in-band parameter sets on keyframes.
+        let annex_b_data = self.video_access_unit(sample.data, sample.is_keyframe);
+        let clock = self.video_cfg.as_ref().map(|c| c.frame_rate.num).filter(|&n| n > 0).unwrap_or(90_000);
+        let pts_90khz = scale_to_90khz(sample.pts, clock);
+        let dts_90khz = scale_to_90khz(sample.dts, clock);
 
         // Build Video PES Packet
         let pes_header = encode_pes_header(0xE0, pts_90khz, if sample.pts != sample.dts { Some(dts_90khz) } else { None }, annex_b_data.len());
@@ -237,7 +260,7 @@ impl<W: Write> TsMuxer<W> {
 
         // PCR on keyframes or clock advancement
         let pcr_pcr = if sample.is_keyframe {
-            let pcr_base = pts_90khz;
+            let pcr_base = dts_90khz.min(pts_90khz);
             self.pcr_clock_ticks = pcr_base;
             Some(pcr_base)
         } else {
@@ -249,13 +272,75 @@ impl<W: Write> TsMuxer<W> {
 
     /// Writes an encoded audio sample into the transport stream.
     pub fn write_audio_sample(&mut self, _track: usize, sample: AudioSample) -> Result<(), EncoderError> {
-        let pts_90khz = (sample.pts as u64).saturating_mul(90);
-        let pes_header = encode_pes_header(0xC0, pts_90khz, None, sample.data.len());
-        let mut full_pes = Vec::with_capacity(pes_header.len() + sample.data.len());
+        let clock = self.audio_cfg.as_ref().map(|c| i64::from(c.sample_rate)).filter(|&r| r > 0).unwrap_or(90_000);
+        let pts_90khz = scale_to_90khz(sample.pts, clock);
+        let data = if self.audio_stream_type == STREAM_TYPE_AAC_ADTS { self.adts_frame(sample.data)? } else { sample.data.to_vec() };
+        let pes_header = encode_pes_header(0xC0, pts_90khz, None, data.len());
+        let mut full_pes = Vec::with_capacity(pes_header.len() + data.len());
         full_pes.extend_from_slice(&pes_header);
-        full_pes.extend_from_slice(sample.data);
+        full_pes.extend_from_slice(&data);
 
         self.packetize_es(PID_AUDIO, &full_pes, None, false)
+    }
+
+    /// Builds one Annex B access unit: an access unit delimiter, the parameter sets before keyframes
+    /// that carry none, then the sample's NAL units.
+    fn video_access_unit(&self, data: &[u8], keyframe: bool) -> Vec<u8> {
+        let hevc = match self.video_stream_type {
+            STREAM_TYPE_HEVC => true,
+            STREAM_TYPE_H264 => false,
+            _ => return data.to_vec(),
+        };
+        let body = to_annex_b(data, self.video_nal_length_size);
+        let types = annex_b_nal_types(&body, hevc);
+        let (aud_type, sps_type) = if hevc { (35, 33) } else { (9, 7) };
+        let mut out = Vec::with_capacity(body.len() + self.video_param_sets.len() + 8);
+        if types.first() != Some(&aud_type) {
+            out.extend_from_slice(if hevc { &HEVC_AUD[..] } else { &H264_AUD[..] });
+        }
+        if keyframe && !types.contains(&sps_type) {
+            out.extend_from_slice(&self.video_param_sets);
+        }
+        out.extend_from_slice(&body);
+        out
+    }
+
+    /// Wraps a raw AAC access unit in a 7-byte ADTS header (an already framed unit is passed through).
+    fn adts_frame(&self, raw: &[u8]) -> Result<Vec<u8>, EncoderError> {
+        if raw.len() >= 7 && raw.first() == Some(&0xFF) && raw.get(1).is_some_and(|b| b & 0xF6 == 0xF0) {
+            return Ok(raw.to_vec());
+        }
+        const RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+        let cfg = self.audio_cfg.as_ref();
+        let from_asc = cfg.and_then(|c| {
+            let b0 = *c.codec_private.first()?;
+            let b1 = *c.codec_private.get(1)?;
+            let object = b0 >> 3;
+            let freq = ((b0 & 7) << 1) | (b1 >> 7);
+            let channels = (b1 >> 3) & 0x0F;
+            ((1..=4).contains(&object) && usize::from(freq) < RATES.len() && (1..=7).contains(&channels)).then_some((object - 1, freq, channels))
+        });
+        let (profile, freq, channels) = from_asc.unwrap_or_else(|| {
+            let freq = cfg.and_then(|c| RATES.iter().position(|&r| r == c.sample_rate)).and_then(|i| u8::try_from(i).ok()).unwrap_or(3);
+            let channels = cfg.map(|c| u8::try_from(c.layout.channel_count()).unwrap_or(2)).filter(|c| (1..=7).contains(c)).unwrap_or(2);
+            (1, freq, channels)
+        });
+        let frame_len = raw.len() + 7;
+        if frame_len > 0x1FFF {
+            return Err(EncoderError::Internal(format!("AAC access unit of {} bytes does not fit an ADTS frame", raw.len())));
+        }
+        let mut out = Vec::with_capacity(frame_len);
+        out.extend_from_slice(&[
+            0xFF,
+            0xF1,
+            (profile << 6) | (freq << 2) | (channels >> 2),
+            ((channels & 3) << 6) | ((frame_len >> 11) & 3) as u8,
+            ((frame_len >> 3) & 0xFF) as u8,
+            (((frame_len & 7) << 5) as u8) | 0x1F,
+            0xFC,
+        ]);
+        out.extend_from_slice(raw);
+        Ok(out)
     }
 
     /// Chunks a PES packet into one or more 188-byte TS packets with exact padding.
@@ -346,24 +431,107 @@ impl<W: Write> TsMuxer<W> {
     }
 }
 
-/// Converts AVCC length-prefixed NALUs to Annex B start codes (`00 00 00 01`).
-fn to_annex_b(data: &[u8]) -> Vec<u8> {
-    if data.starts_with(&[0, 0, 0, 1]) || data.starts_with(&[0, 0, 1]) {
-        return data.to_vec();
+/// Converts length-prefixed (AVCC/HVCC) NAL units to Annex B start codes (`00 00 00 01`).
+///
+/// A sample counts as length-prefixed only when its prefixes tile the buffer exactly; anything else is
+/// taken to be Annex B already (so a 256..511-byte NAL whose prefix reads `00 00 01 xx` is not mistaken for one).
+fn to_annex_b(data: &[u8], nal_length_size: usize) -> Vec<u8> {
+    length_prefixed_to_annex_b(data, nal_length_size).unwrap_or_else(|| data.to_vec())
+}
+
+fn length_prefixed_to_annex_b(data: &[u8], nal_length_size: usize) -> Option<Vec<u8>> {
+    if !(1..=4).contains(&nal_length_size) || data.is_empty() {
+        return None;
     }
     let mut out = Vec::with_capacity(data.len() + 16);
-    let mut i = 0;
-    while i + 4 <= data.len() {
-        let len = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
-        i += 4;
-        if i + len > data.len() {
-            break;
+    let mut i = 0usize;
+    while i < data.len() {
+        let len = data.get(i..i.checked_add(nal_length_size)?)?.iter().fold(0usize, |acc, &b| (acc << 8) | usize::from(b));
+        i += nal_length_size;
+        if len == 0 {
+            return None;
         }
+        let nal = data.get(i..i.checked_add(len)?)?;
         out.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        out.extend_from_slice(&data[i..i + len]);
+        out.extend_from_slice(nal);
         i += len;
     }
-    if out.is_empty() { data.to_vec() } else { out }
+    Some(out)
+}
+
+/// The NAL unit types of an Annex B buffer, in order.
+fn annex_b_nal_types(data: &[u8], hevc: bool) -> Vec<u8> {
+    let mut types = Vec::new();
+    let mut i = 0usize;
+    while let Some(window) = data.get(i..i + 4) {
+        if window.starts_with(&[0, 0, 1]) {
+            let header = window.get(3).copied().unwrap_or(0);
+            types.push(if hevc { (header >> 1) & 0x3F } else { header & 0x1F });
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    types
+}
+
+/// Annex B parameter sets and the NAL length-prefix size from a decoder configuration record
+/// (`avcC` / `hvcC`, or parameter sets that are already Annex B).
+fn parse_decoder_config(stream_type: u8, config: &[u8]) -> (Vec<u8>, usize) {
+    if config.starts_with(&[0, 0, 0, 1]) || config.starts_with(&[0, 0, 1]) {
+        return (config.to_vec(), 4);
+    }
+    let parsed = match stream_type {
+        STREAM_TYPE_H264 => parse_avcc(config),
+        STREAM_TYPE_HEVC => parse_hvcc(config),
+        _ => None,
+    };
+    parsed.unwrap_or_else(|| (Vec::new(), 4))
+}
+
+fn read_config_nal(config: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+    let len = usize::from(u16::from_be_bytes([*config.get(*pos)?, *config.get(pos.checked_add(1)?)?]));
+    let start = pos.checked_add(2)?;
+    let nal = config.get(start..start.checked_add(len)?)?;
+    out.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+    out.extend_from_slice(nal);
+    *pos = start + len;
+    Some(())
+}
+
+fn parse_avcc(config: &[u8]) -> Option<(Vec<u8>, usize)> {
+    if *config.first()? != 1 {
+        return None;
+    }
+    let nal_length_size = usize::from(config.get(4)? & 3) + 1;
+    let sps_count = usize::from(config.get(5)? & 0x1F);
+    let mut pos = 6usize;
+    let mut out = Vec::new();
+    for _ in 0..sps_count {
+        read_config_nal(config, &mut pos, &mut out)?;
+    }
+    let pps_count = usize::from(*config.get(pos)?);
+    pos += 1;
+    for _ in 0..pps_count {
+        read_config_nal(config, &mut pos, &mut out)?;
+    }
+    Some((out, nal_length_size))
+}
+
+fn parse_hvcc(config: &[u8]) -> Option<(Vec<u8>, usize)> {
+    let nal_length_size = usize::from(config.get(21)? & 3) + 1;
+    let arrays = usize::from(*config.get(22)?);
+    let mut pos = 23usize;
+    let mut out = Vec::new();
+    for _ in 0..arrays {
+        pos = pos.checked_add(1)?;
+        let count = u16::from_be_bytes([*config.get(pos)?, *config.get(pos.checked_add(1)?)?]);
+        pos = pos.checked_add(2)?;
+        for _ in 0..count {
+            read_config_nal(config, &mut pos, &mut out)?;
+        }
+    }
+    Some((out, nal_length_size))
 }
 
 /// Encodes a standard PES header with PTS and optional DTS.
@@ -482,5 +650,77 @@ mod tests {
         for i in 0..num_packets {
             assert_eq!(bytes[i * TS_PACKET_SIZE], TS_SYNC_BYTE, "Packet {i} does not start with 0x47 sync byte");
         }
+    }
+
+    fn video_cfg(codec_private: Vec<u8>) -> VideoStreamConfig {
+        VideoStreamConfig {
+            codec_fourcc: *b"avc1",
+            dimensions: Dimensions::new(320, 240).unwrap(),
+            frame_rate: Rational64 { num: 30000, den: 1001 },
+            pixel_format: PixelFormat::Yuv420p,
+            color_space: ColorSpaceTag::REC709,
+            bit_depth: 8,
+            codec_private,
+            spatial: None,
+        }
+    }
+
+    /// A keyframe from an AVCC stream leaves with an access unit delimiter and in-band SPS/PPS, so a decoder
+    /// can read the frame size from the stream alone.
+    #[test]
+    fn avcc_keyframes_carry_in_band_parameter_sets() {
+        let avcc = vec![1, 0x42, 0, 0x1E, 0xFF, 0xE1, 0, 4, 0x67, 0x42, 0, 0x1E, 1, 0, 3, 0x68, 0xCE, 0x38];
+        let mut muxer = TsMuxer::new(Vec::new()).unwrap();
+        muxer.add_video_stream(&video_cfg(avcc)).unwrap();
+
+        let keyframe = muxer.video_access_unit(&[0, 0, 0, 4, 0x65, 1, 2, 3], true);
+        let mut expected = H264_AUD.to_vec();
+        expected.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x42, 0, 0x1E, 0, 0, 0, 1, 0x68, 0xCE, 0x38, 0, 0, 0, 1, 0x65, 1, 2, 3]);
+        assert_eq!(keyframe, expected);
+
+        let delta = muxer.video_access_unit(&[0, 0, 0, 3, 0x41, 9, 9], false);
+        let mut expected = H264_AUD.to_vec();
+        expected.extend_from_slice(&[0, 0, 0, 1, 0x41, 9, 9]);
+        assert_eq!(delta, expected, "only keyframes carry parameter sets");
+    }
+
+    /// A NAL of 256..511 bytes has a length prefix that reads `00 00 01 xx`; it is still length-prefixed.
+    #[test]
+    fn a_nal_with_a_start_code_looking_length_is_not_mistaken_for_annex_b() {
+        let mut sample = vec![0, 0, 1, 0x00];
+        sample.push(0x65);
+        sample.extend(std::iter::repeat_n(0x11, 255));
+        let converted = to_annex_b(&sample, 4);
+        assert_eq!(converted.get(..5), Some([0, 0, 0, 1, 0x65].as_slice()));
+        assert_eq!(converted.len(), sample.len());
+    }
+
+    #[test]
+    fn raw_aac_gets_a_valid_adts_header() {
+        let mut muxer = TsMuxer::new(Vec::new()).unwrap();
+        let a_cfg = AudioStreamConfig {
+            codec_fourcc: *b"mp4a",
+            sample_rate: 48000,
+            layout: ChannelLayout::Stereo,
+            bits_per_sample: 16,
+            codec_private: vec![0x11, 0x90],
+        };
+        muxer.add_audio_stream(&a_cfg).unwrap();
+        let raw = [0x21, 0x10, 0x04];
+        let framed = muxer.adts_frame(&raw).unwrap();
+        assert_eq!(framed.get(..7), Some([0xFF, 0xF1, 0x4C, 0x80, 0x01, 0x5F, 0xFC].as_slice()));
+        assert_eq!(framed.get(7..), Some(raw.as_slice()));
+        assert_eq!(muxer.adts_frame(&framed).unwrap(), framed, "an ADTS frame is passed through");
+    }
+
+    /// Video ticks (`fps.num` Hz) and audio ticks (the sample rate) land on the same 90 kHz clock.
+    #[test]
+    fn timestamps_are_rescaled_to_the_90khz_clock() {
+        let video = |ticks| scale_to_90khz(ticks, 30000);
+        let audio = |ticks| scale_to_90khz(ticks, 48000);
+        assert_eq!(video(1001) - video(0), 3003);
+        assert_eq!(video(0) - video(-1001), 3003, "a negative B-frame DTS stays positive");
+        assert_eq!(audio(1024) - audio(0), 1920);
+        assert_eq!(video(0), audio(0), "both streams start together");
     }
 }
