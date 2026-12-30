@@ -36,64 +36,146 @@ impl AutomationRoots {
         resolve_within_root(&self.read_root, candidate, "read")
     }
 
-    /// Validates that `candidate` resolves within the configured write root.
+    /// Validates that `candidate` resolves within the configured write root,
+    /// rejecting the root directory itself so sibling derivations cannot escape.
     pub fn check_write(&self, candidate: &Path) -> Result<PathBuf, EncoderError> {
+        self.check_write_file(candidate)
+    }
+
+    /// Validates that a file output `candidate` resolves strictly inside the
+    /// configured write root (cannot equal `write_root` itself).
+    pub fn check_write_file(&self, candidate: &Path) -> Result<PathBuf, EncoderError> {
+        let resolved = resolve_within_root(&self.write_root, candidate, "write")?;
+        if resolved == self.write_root {
+            return Err(EncoderError::InvalidJobSpec(format!(
+                "MCP write file path '{}' must name a file inside '{}', not the root directory itself",
+                candidate.display(),
+                self.write_root.display()
+            )));
+        }
+        Ok(resolved)
+    }
+
+    /// Validates that a directory output `candidate` resolves inside the
+    /// configured write root (equality with `write_root` is allowed).
+    pub fn check_write_dir(&self, candidate: &Path) -> Result<PathBuf, EncoderError> {
         resolve_within_root(&self.write_root, candidate, "write")
     }
 
     /// Validates any filesystem paths carried in `encodercraft_execute_command` arguments.
     pub fn check_command_params(&self, command_id: &str, params: &Value) -> Result<(), EncoderError> {
+        let mut cloned = params.clone();
+        self.sanitize_command_params(command_id, &mut cloned)
+    }
+
+    /// Validates and rewrites all filesystem paths in `encodercraft_execute_command`
+    /// arguments to canonicalized absolute paths anchored inside the configured roots.
+    pub fn sanitize_command_params(&self, command_id: &str, params: &mut Value) -> Result<(), EncoderError> {
+        if is_disallowed_mcp_command(command_id) {
+            return Err(EncoderError::InvalidJobSpec(format!(
+                "command '{command_id}' accesses host state outside automation roots and is not permitted over MCP"
+            )));
+        }
         if command_id == "preset.export" {
-            if let Some(path) = params.get("path").and_then(Value::as_str) {
-                self.check_write(Path::new(path))?;
+            if let Some(val) = params.get_mut("path") {
+                self.sanitize_json_paths(val, PathAccess::WriteFile)?;
             }
             return Ok(());
         }
-        if command_id == "watch.add_folder"
-            && let Some(watch_dir) = params.get("watchDir").and_then(Value::as_str)
-        {
-            self.check_read(Path::new(watch_dir))?;
-            let out = params.get("outputDir").and_then(Value::as_str).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(watch_dir).join("_encoded"));
-            self.check_write(&out)?;
-        }
-        self.check_value_paths(params)
+        self.sanitize_value_paths(params)
     }
 
-    fn check_value_paths(&self, value: &Value) -> Result<(), EncoderError> {
-        let Some(obj) = value.as_object() else {
+    fn sanitize_value_paths(&self, value: &mut Value) -> Result<(), EncoderError> {
+        let Some(obj) = value.as_object_mut() else {
+            if let Some(arr) = value.as_array_mut() {
+                for item in arr {
+                    self.sanitize_value_paths(item)?;
+                }
+            }
             return Ok(());
         };
-        for (key, val) in obj {
+
+        let mutates_watch_dir = obj_post_action_mutates_source(obj);
+        if is_write_post_action_object(obj)
+            && let Some(val) = obj.get_mut("path")
+        {
+            self.sanitize_json_paths(val, PathAccess::WriteDir)?;
+            return Ok(());
+        }
+
+        for (key, val) in obj.iter_mut() {
             let lower = key.to_ascii_lowercase();
-            if is_write_key(&lower) {
-                self.check_json_paths(val, true)?;
-            } else if is_read_key(&lower) {
-                self.check_json_paths(val, false)?;
-            } else if let Some(arr) = val.as_array() {
-                for item in arr {
-                    self.check_value_paths(item)?;
+            if is_post_action_key(&lower) {
+                self.sanitize_post_action(val)?;
+            } else if is_write_file_key(&lower) {
+                self.sanitize_json_paths(val, PathAccess::WriteFile)?;
+            } else if is_write_dir_key(&lower) {
+                self.sanitize_json_paths(val, PathAccess::WriteDir)?;
+            } else if is_watch_dir_key(&lower) {
+                if mutates_watch_dir {
+                    self.sanitize_watch_dir_read_write(val)?;
+                } else {
+                    self.sanitize_json_paths(val, PathAccess::Read)?;
                 }
-            } else if val.is_object() {
-                self.check_value_paths(val)?;
+            } else if is_read_key(&lower) {
+                self.sanitize_json_paths(val, PathAccess::Read)?;
+            } else {
+                self.sanitize_value_paths(val)?;
             }
         }
         Ok(())
     }
 
-    fn check_json_paths(&self, value: &Value, is_write: bool) -> Result<(), EncoderError> {
+    fn sanitize_post_action(&self, value: &mut Value) -> Result<(), EncoderError> {
+        let Some(obj) = value.as_object_mut() else {
+            return Ok(());
+        };
+        if let Some(val) = obj.get_mut("path") {
+            self.sanitize_json_paths(val, PathAccess::WriteDir)?;
+        }
+        for (key, val) in obj.iter_mut() {
+            let lower = key.to_ascii_lowercase();
+            if is_write_dir_key(&lower) {
+                self.sanitize_json_paths(val, PathAccess::WriteDir)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sanitize_watch_dir_read_write(&self, value: &mut Value) -> Result<(), EncoderError> {
+        if let Value::String(raw) = value
+            && !raw.is_empty()
+        {
+            let path = Path::new(raw.as_str());
+            let read_resolved = self.check_read(path)?;
+            let write_resolved = self.check_write_dir(path)?;
+            if read_resolved != write_resolved {
+                return Err(EncoderError::InvalidJobSpec(format!(
+                    "watch directory '{}' must resolve identically inside both read and write automation roots when postAction mutates sources",
+                    path.display()
+                )));
+            }
+            *raw = write_resolved.to_string_lossy().into_owned();
+        }
+        Ok(())
+    }
+
+    fn sanitize_json_paths(&self, value: &mut Value, access: PathAccess) -> Result<(), EncoderError> {
         match value {
             Value::String(raw) => {
                 if !raw.is_empty() {
-                    if is_write {
-                        self.check_write(Path::new(raw))?;
-                    } else {
-                        self.check_read(Path::new(raw))?;
-                    }
+                    let path = Path::new(raw.as_str());
+                    let resolved = match access {
+                        PathAccess::Read => self.check_read(path)?,
+                        PathAccess::WriteFile => self.check_write_file(path)?,
+                        PathAccess::WriteDir => self.check_write_dir(path)?,
+                    };
+                    *raw = resolved.to_string_lossy().into_owned();
                 }
             }
             Value::Array(items) => {
                 for item in items {
-                    self.check_json_paths(item, is_write)?;
+                    self.sanitize_json_paths(item, access)?;
                 }
             }
             _ => {}
@@ -102,8 +184,90 @@ impl AutomationRoots {
     }
 }
 
-fn is_write_key(lower: &str) -> bool {
-    matches!(lower, "output_path" | "outputpath" | "output_dir" | "outputdir" | "archive_dir" | "archivedir")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathAccess {
+    Read,
+    WriteFile,
+    WriteDir,
+}
+
+fn is_disallowed_mcp_command(command_id: &str) -> bool {
+    matches!(
+        command_id,
+        "preferences.update"
+            | "preferences.set_theme"
+            | "queue.save_conversion_decision"
+            | "media.list_favorites"
+            | "media.toggle_favorite"
+            | "media.set_favorites"
+            | "watch.add_folder"
+            | "watch.list_folders"
+            | "watch.set_folders"
+            | "workspace.get"
+            | "workspace.save"
+            | "workspace.activate"
+            | "workspace.save_as"
+            | "workspace.rename"
+            | "workspace.reset"
+            | "workspace.delete"
+            | "keyboard_shortcuts.get"
+            | "keyboard_shortcuts.save"
+            | "app.log_files"
+            | "provider.enable"
+            | "provider.disable"
+            | "provider.test"
+    )
+}
+
+fn is_post_action_key(lower: &str) -> bool {
+    matches!(lower, "post_action" | "postaction")
+}
+
+fn is_watch_dir_key(lower: &str) -> bool {
+    matches!(lower, "watch_dir" | "watchdir")
+}
+
+fn is_write_post_action_object(obj: &serde_json::Map<String, Value>) -> bool {
+    obj.get("action")
+        .and_then(Value::as_str)
+        .is_some_and(|action| matches!(action.to_ascii_lowercase().as_str(), "movetoprocessed" | "movetoerrors" | "movetoarchive"))
+}
+
+fn obj_post_action_mutates_source(obj: &serde_json::Map<String, Value>) -> bool {
+    let Some(action_val) = obj.get("postAction").or_else(|| obj.get("post_action")) else {
+        return false;
+    };
+    if let Some(action_obj) = action_val.as_object() {
+        if let Some(action_name) = action_obj.get("action").and_then(Value::as_str) {
+            return !action_name.eq_ignore_ascii_case("leaveinplace");
+        }
+        return action_obj
+            .keys()
+            .any(|key| matches!(key.to_ascii_lowercase().as_str(), "deletesource" | "movetoprocessed" | "movetoerrors" | "movetoarchive"));
+    }
+    if let Some(action_name) = action_val.as_str() {
+        return !action_name.eq_ignore_ascii_case("leaveinplace");
+    }
+    false
+}
+
+fn is_write_file_key(lower: &str) -> bool {
+    matches!(lower, "output_path" | "outputpath")
+}
+
+fn is_write_dir_key(lower: &str) -> bool {
+    matches!(
+        lower,
+        "output_dir"
+            | "outputdir"
+            | "archive_dir"
+            | "archivedir"
+            | "default_output_dir"
+            | "defaultoutputdir"
+            | "movetoprocessed"
+            | "movetoerrors"
+            | "movetoarchive"
+    )
 }
 
 fn is_read_key(lower: &str) -> bool {

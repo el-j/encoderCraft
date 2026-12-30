@@ -167,9 +167,9 @@ pub fn call_tool_with_roots(
                 .get("command_id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| EncoderError::InvalidJobSpec("missing required argument 'command_id'".into()))?;
-            let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+            let mut params = args.get("params").cloned().unwrap_or_else(|| json!({}));
             if let Some(roots) = roots {
-                roots.check_command_params(command_id, &params)?;
+                roots.sanitize_command_params(command_id, &mut params)?;
             }
             CommandRegistry::with_preset_registry(Arc::clone(preset_registry)).dispatch(queue_mgr, command_id, params)
         }
@@ -187,7 +187,7 @@ pub fn call_tool_with_roots(
                 .and_then(Value::as_str)
                 .ok_or_else(|| EncoderError::InvalidJobSpec("missing required argument 'output_path'".into()))?;
             let resolved_source = check_read_arg(roots, std::path::Path::new(source_path))?;
-            let resolved_output = check_write_arg(roots, std::path::Path::new(output_path))?;
+            let resolved_output = check_write_file_arg(roots, std::path::Path::new(output_path))?;
 
             let reg = preset_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let preset = reg.find_by_name(preset_name).ok_or_else(|| EncoderError::InvalidJobSpec(format!("unknown preset '{preset_name}'")))?;
@@ -261,10 +261,10 @@ pub fn call_tool_with_roots(
                 .get("preset_name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| EncoderError::InvalidJobSpec("missing required argument 'preset_name'".into()))?;
-            let out_dir = args.get("output_dir").and_then(Value::as_str).map(PathBuf::from);
-            if let Some(ref dir) = out_dir {
-                let _ = check_write_arg(roots, dir)?;
-            }
+            let out_dir = match args.get("output_dir").and_then(Value::as_str) {
+                Some(dir) => Some(check_write_dir_arg(roots, std::path::Path::new(dir))?),
+                None => None,
+            };
 
             let reg = preset_registry.lock().unwrap_or_else(PoisonError::into_inner);
             let preset = reg.find_by_name(preset_name).ok_or_else(|| EncoderError::InvalidJobSpec(format!("unknown preset '{preset_name}'")))?;
@@ -275,7 +275,7 @@ pub fn call_tool_with_roots(
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
                 let out_file =
                     if let Some(ref d) = out_dir { d.join(format!("{stem}_encoded.mp4")) } else { p.with_file_name(format!("{stem}_encoded.mp4")) };
-                let out_file = check_write_arg(roots, &out_file)?;
+                let out_file = check_write_file_arg(roots, &out_file)?;
 
                 let job_id = format!(
                     "mcp-batch-{}-{}",
@@ -330,7 +330,7 @@ pub fn call_tool_with_roots(
             for raw in clip_strs {
                 paths.push(check_read_arg(roots, std::path::Path::new(&raw))?);
             }
-            let out_path = check_write_arg(roots, std::path::Path::new(out_str))?;
+            let out_path = check_write_file_arg(roots, std::path::Path::new(out_str))?;
             let job_id = queue_mgr.stitch_sources_into_job(paths, out_path, preset_name)?;
             Ok(json!({ "jobId": job_id, "status": "Queued" }))
         }
@@ -388,7 +388,7 @@ pub fn call_tool_with_roots(
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
                 .ok_or_else(|| EncoderError::InvalidJobSpec("missing 'output_dir'".into()))?;
-            let output_dir = check_write_arg(roots, &output_dir)?;
+            let output_dir = check_write_dir_arg(roots, &output_dir)?;
 
             let count = queue_mgr.set_jobs_output_dir(&job_ids, output_dir)?;
             Ok(json!({ "modifiedCount": count }))
@@ -404,9 +404,16 @@ fn check_read_arg(roots: Option<&crate::roots::AutomationRoots>, path: &std::pat
     }
 }
 
-fn check_write_arg(roots: Option<&crate::roots::AutomationRoots>, path: &std::path::Path) -> Result<PathBuf, EncoderError> {
+fn check_write_file_arg(roots: Option<&crate::roots::AutomationRoots>, path: &std::path::Path) -> Result<PathBuf, EncoderError> {
     match roots {
-        Some(r) => r.check_write(path),
+        Some(r) => r.check_write_file(path),
+        None => Ok(path.to_path_buf()),
+    }
+}
+
+fn check_write_dir_arg(roots: Option<&crate::roots::AutomationRoots>, path: &std::path::Path) -> Result<PathBuf, EncoderError> {
+    match roots {
+        Some(r) => r.check_write_dir(path),
         None => Ok(path.to_path_buf()),
     }
 }
