@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 encodercraft-core = { workspace = true }
 encodercraft-shared-stream = { workspace = true }
+craft-ipc = { workspace = true }
+craft-control-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

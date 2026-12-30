@@ -44,7 +44,8 @@ fn test_dispatch_client_mock_server_roundtrip() {
         writer.flush().unwrap();
     });
 
-    let client = DispatchClient::connect_tcp(addr.to_string());
+    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let client = DispatchClient::connect_tcp(addr.to_string()).with_token(TEST_TOKEN);
     let spec = CraftJobSpec {
         version: "1.0".into(),
         job_id: "test-roundtrip".into(),

@@ -2669,6 +2669,8 @@ dependencies = [
 name = "encodercraft-dispatch"
 version = "0.1.0-beta.3"
 dependencies = [
+ "craft-control-protocol",
+ "craft-ipc",
  "encodercraft-core",
  "encodercraft-shared-stream",
  "rustix 1.1.6",
