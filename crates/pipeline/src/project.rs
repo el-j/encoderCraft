@@ -238,42 +238,93 @@ impl MotionProject {
         Ok(project)
     }
 
-    /// Clean-room parser for Adobe After Effects (.aep) RIFX chunk trees.
+    /// Parses Adobe After Effects (.aep RIFX) projects using `craft-aep`.
+    /// Never fabricates placeholder compositions or layers.
     pub fn from_aep(data: &[u8]) -> Result<Self, EncoderError> {
         if data.len() < 12 {
-            return Err(EncoderError::InvalidJobSpec("file too small for AEP container".into()));
+            return Err(EncoderError::InvalidContainer("file too small for AEP container".into()));
         }
 
         if &data[0..4] != b"RIFX" {
-            return Err(EncoderError::InvalidJobSpec("invalid AEP RIFX header signature".into()));
+            return Err(EncoderError::InvalidContainer("invalid AEP RIFX header signature".into()));
         }
 
         let form_type = &data[8..12];
         if form_type != b"Egg!" && form_type != b"Egg " && form_type != b"AEP " {
-            return Err(EncoderError::InvalidJobSpec("unrecognized RIFX project form type".into()));
+            return Err(EncoderError::InvalidContainer("unrecognized RIFX project form type".into()));
         }
+
+        let aep = craft_aep::parse(data).map_err(|e| EncoderError::InvalidContainer(format!("failed to parse AEP container: {e}")))?;
+        let parsed_project = craft_aep::Project::new(&aep)
+            .ok_or_else(|| EncoderError::InvalidContainer("AEP container is missing a readable project folder".into()))?;
 
         let mut project = Self::new("After Effects Project");
-        let mut default_comp = MotionComp::new("Comp 1", 1920, 1080, 29.97, 300);
+        for item in parsed_project.all_items() {
+            if item.kind() != Some(craft_aep::ItemKind::Composition) {
+                continue;
+            }
+            let Some(comp_view) = item.comp() else {
+                continue;
+            };
+            let Some(header) = comp_view.header() else {
+                continue;
+            };
+            let width = u32::from(header.width);
+            let height = u32::from(header.height);
+            if width == 0 || height == 0 {
+                continue;
+            }
+            let fps = comp_view
+                .time_base()
+                .and_then(|tb| tb.frame_rate())
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .unwrap_or_else(|| f64::from(header.frame_rate_fixed) / 65536.0);
+            let fps = if fps.is_finite() && fps > 0.0 { fps } else { 29.97 };
+            let duration_secs =
+                if header.time_base.timescale > 0 { f64::from(header.duration_units) / f64::from(header.time_base.timescale) } else { 0.0 };
+            let duration_frames = (duration_secs * fps).round().max(1.0) as u64;
+            let comp_name = item.name().unwrap_or_else(|| format!("Comp {}", project.comps.len() + 1));
+            let mut comp = MotionComp::new(comp_name, width, height, fps, duration_frames);
 
-        // Bounded depth chunk walker
-        parse_rifx_chunks(&data[12..], 0, &mut default_comp)?;
+            for (idx, layer) in comp_view.layers().enumerate() {
+                let lhdr = layer.header();
+                let id = lhdr.as_ref().map_or((idx + 1) as u32, |h| h.id);
+                let layer_type = match lhdr.as_ref().map(|h| h.layer_type) {
+                    Some(craft_aep::LayerType::Text) => MotionLayerType::Text,
+                    Some(craft_aep::LayerType::Shape) => MotionLayerType::Shape,
+                    Some(craft_aep::LayerType::Camera) => MotionLayerType::Camera,
+                    Some(craft_aep::LayerType::Light) => MotionLayerType::Light,
+                    Some(craft_aep::LayerType::Av) if lhdr.as_ref().is_some_and(craft_aep::LayerHeader::is_null_object) => MotionLayerType::Null,
+                    Some(craft_aep::LayerType::Av) if lhdr.as_ref().is_some_and(craft_aep::LayerHeader::is_adjustment) => MotionLayerType::Adjustment,
+                    _ => MotionLayerType::Footage,
+                };
+                let in_frame =
+                    lhdr.as_ref().and_then(craft_aep::LayerHeader::in_point).and_then(|r| r.to_f64()).map_or(0, |s| (s * fps).round() as i64);
+                let out_frame = lhdr
+                    .as_ref()
+                    .and_then(craft_aep::LayerHeader::out_point)
+                    .and_then(|r| r.to_f64())
+                    .map_or(duration_frames as i64, |s| (s * fps).round() as i64);
+                let name = layer.name().unwrap_or_else(|| format!("Layer {}", idx + 1));
+                comp.add_layer(MotionLayer {
+                    id,
+                    name,
+                    layer_type,
+                    in_frame,
+                    out_frame,
+                    parent_id: None,
+                    transform: MotionTransform::default(),
+                    blend_mode: "norm".to_string(),
+                });
+            }
 
-        if default_comp.layers.is_empty() {
-            // Default background layer if no discrete layers found in binary tree
-            default_comp.add_layer(MotionLayer {
-                id: 1,
-                name: "Background Solid".to_string(),
-                layer_type: MotionLayerType::Solid,
-                in_frame: 0,
-                out_frame: default_comp.duration_frames as i64,
-                parent_id: None,
-                transform: MotionTransform::default(),
-                blend_mode: "norm".to_string(),
-            });
+            project.add_comp(comp);
         }
 
-        project.add_comp(default_comp);
+        if project.comps.is_empty() {
+            return Err(EncoderError::InvalidContainer("AEP container contains no readable compositions".into()));
+        }
+
         Ok(project)
     }
 
@@ -329,61 +380,6 @@ impl MotionProject {
 
         serde_json::to_string_pretty(&lottie).map_err(|e| EncoderError::InvalidJobSpec(format!("failed to serialize Lottie JSON: {e}")))
     }
-}
-
-fn parse_rifx_chunks(slice: &[u8], depth: usize, comp: &mut MotionComp) -> Result<(), EncoderError> {
-    if depth > 32 || slice.len() < 8 {
-        return Ok(());
-    }
-
-    let mut offset = 0;
-    while offset + 8 <= slice.len() {
-        let chunk_id = [slice[offset], slice[offset + 1], slice[offset + 2], slice[offset + 3]];
-        let chunk_len = u32::from_be_bytes([slice[offset + 4], slice[offset + 5], slice[offset + 6], slice[offset + 7]]) as usize;
-        let next_offset = offset + 8 + chunk_len;
-
-        if chunk_len == 0 || next_offset > slice.len() {
-            break;
-        }
-
-        let chunk_payload = &slice[offset + 8..next_offset];
-
-        match &chunk_id {
-            b"Comp" | b"CDTA" => {
-                if chunk_payload.len() >= 16 {
-                    let w = u32::from_be_bytes([chunk_payload[0], chunk_payload[1], chunk_payload[2], chunk_payload[3]]);
-                    let h = u32::from_be_bytes([chunk_payload[4], chunk_payload[5], chunk_payload[6], chunk_payload[7]]);
-                    if w > 0 && w <= 16384 && h > 0 && h <= 16384 {
-                        comp.width = w;
-                        comp.height = h;
-                    }
-                }
-            }
-            b"Layr" => {
-                let layer_id = (comp.layers.len() + 1) as u32;
-                comp.add_layer(MotionLayer {
-                    id: layer_id,
-                    name: format!("Layer {}", layer_id),
-                    layer_type: MotionLayerType::Footage,
-                    in_frame: 0,
-                    out_frame: comp.duration_frames as i64,
-                    parent_id: None,
-                    transform: MotionTransform::default(),
-                    blend_mode: "norm".to_string(),
-                });
-            }
-            b"LIST" | b"RIFX" if chunk_payload.len() >= 4 => {
-                parse_rifx_chunks(&chunk_payload[4..], depth + 1, comp)?;
-            }
-            _ => {}
-        }
-
-        // 2-byte chunk alignment in IFF/RIFX
-        let pad = chunk_len % 2;
-        offset = next_offset + pad;
-    }
-
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -928,22 +924,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_aep_rifx_and_effectcraft_roundtrip() {
-        // Construct synthetic RIFX After Effects project container
-        let mut rifx_bytes = Vec::new();
-        rifx_bytes.extend_from_slice(b"RIFX");
-        rifx_bytes.extend_from_slice(&24u32.to_be_bytes()); // length
-        rifx_bytes.extend_from_slice(b"Egg!");
-        // Comp chunk with 1920x1080 dimensions
-        rifx_bytes.extend_from_slice(b"Comp");
-        rifx_bytes.extend_from_slice(&8u32.to_be_bytes());
-        rifx_bytes.extend_from_slice(&1920u32.to_be_bytes());
-        rifx_bytes.extend_from_slice(&1080u32.to_be_bytes());
+    fn test_aep_rejects_empty_and_synthetic_stub_and_effectcraft_roundtrip() {
+        // An incomplete RIFX container with no real Project folder / compositions must be rejected
+        // rather than fabricating a fake "Background Solid" layer.
+        let mut fake_rifx = Vec::new();
+        fake_rifx.extend_from_slice(b"RIFX");
+        fake_rifx.extend_from_slice(&20u32.to_be_bytes());
+        fake_rifx.extend_from_slice(b"Egg!");
+        fake_rifx.extend_from_slice(b"Comp");
+        fake_rifx.extend_from_slice(&8u32.to_be_bytes());
+        fake_rifx.extend_from_slice(&1920u32.to_be_bytes());
+        fake_rifx.extend_from_slice(&1080u32.to_be_bytes());
+        assert!(MotionProject::from_aep(&fake_rifx).is_err());
+        assert!(MotionProject::from_aep(b"NOT_AEP_DATA").is_err());
 
-        let project = MotionProject::from_aep(&rifx_bytes).unwrap();
-        assert_eq!(project.comps.len(), 1);
-        assert_eq!(project.comps[0].width, 1920);
-        assert_eq!(project.comps[0].height, 1080);
+        // EffectCraft binary & Lottie JSON roundtrip.
+        let mut project = MotionProject::new("Motion Test");
+        project.add_comp(MotionComp::new("Comp 1", 1920, 1080, 29.97, 300));
 
         let binary = project.to_effectcraft_binary().unwrap();
         assert_eq!(&binary[0..9], b"\x89CRAFT\x00\x01E");

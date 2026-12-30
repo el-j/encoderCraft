@@ -136,50 +136,115 @@ impl DocumentCanvas {
         serde_json::from_slice(payload).map_err(|e| EncoderError::InvalidContainer(format!("failed to deserialize designcraft JSON payload: {e}")))
     }
 
-    /// Unpacks Adobe InDesign (.indd) binary file header and ObjectStreams page database.
+    /// Adobe InDesign (.indd) binary import is not yet enabled in this build.
+    /// Validates the 16-byte signature and returns `EncoderError::UnsupportedCodec` rather than fabricating page items.
     pub fn from_indd_bytes(bytes: &[u8]) -> Result<Self, EncoderError> {
         if bytes.len() < 16 || !bytes.starts_with(b"\x06\x06\xED\xF5\xD8\x1D\x46\xE5\xBD\x31\xEF\xE7\xFE\x74\xB7\x1D") {
             return Err(EncoderError::InvalidContainer("not a valid Adobe InDesign .indd document".to_string()));
         }
 
-        let mut doc = Self::new("Imported InDesign Document");
-        let sample_len = bytes.len().min(65536);
-        if let Some(slice) = bytes.get(16..sample_len) {
-            // Scan for XML / text fragments in object streams
-            for window in slice.windows(8) {
-                if window == b"<spread " || window == b"<story " {
-                    if let Some(p) = doc.pages.first_mut() {
-                        p.add_text(54.0, 700.0, 500.0, 20.0, "Imported InDesign Page Item", 14.0);
-                    }
-                    break;
-                }
-            }
-        }
-
-        if let Some(p) = doc.pages.first_mut()
-            && p.items.is_empty()
-        {
-            p.add_text(54.0, 720.0, 500.0, 24.0, "InDesign Document Master", 16.0);
-        }
-
-        Ok(doc)
+        Err(EncoderError::UnsupportedCodec(
+            "Adobe InDesign (.indd) binary decoding is not enabled in this build; export to IDML or PDF/X-4 first".to_string(),
+        ))
     }
 
-    /// Unpacks InDesign Markup Language (.idml) package.
+    /// Unpacks an InDesign Markup Language (.idml) package using `craft-idml`.
     pub fn from_idml_bytes(bytes: &[u8]) -> Result<Self, EncoderError> {
         if !bytes.starts_with(b"PK\x03\x04") {
             return Err(EncoderError::InvalidContainer("not a valid IDML zip package".to_string()));
         }
 
+        let mut pkg = craft_idml::Package::open(bytes).map_err(|e| EncoderError::InvalidContainer(format!("failed to open IDML package: {e}")))?;
+        let idml_doc = pkg.document().map_err(|e| EncoderError::InvalidContainer(format!("failed to parse IDML designmap.xml: {e}")))?;
+
         let mut doc = Self::new("Imported IDML Package");
-        let sample_len = bytes.len().min(65536);
-        if let Some(slice) = bytes.get(0..sample_len)
-            && (contains_subslice(slice, b"designmap.xml") || contains_subslice(slice, b"Spreads/Spread"))
-            && let Some(p) = doc.pages.first_mut()
-        {
-            p.add_text(54.0, 720.0, 500.0, 24.0, "Imported IDML Layout", 16.0);
-            p.add_rectangle(54.0, 500.0, 504.0, 200.0, Some([240, 240, 240]), Some([100, 100, 100]));
+        doc.pages.clear();
+
+        // Collect real story text keyed by Story Self id.
+        let mut stories_by_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for story in craft_idml::model::stories(&idml_doc.top) {
+            if let Some(self_id) = story.values.self_id() {
+                let mut text = String::new();
+                collect_idml_story_text(&story.children, &mut text);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    stories_by_id.insert(self_id.to_string(), trimmed.to_string());
+                }
+            }
         }
+
+        let mut used_story_ids = std::collections::HashSet::new();
+        for spread in craft_idml::model::spreads(&idml_doc) {
+            if spread.master {
+                continue;
+            }
+            let mut spread_pages: Vec<DocumentPage> = Vec::new();
+            for child in &spread.children {
+                if let craft_idml::model::SpreadChild::Page(page) = child {
+                    let (w, h) = match page.geometric_bounds() {
+                        Some([top, left, bottom, right]) if (right - left).is_finite() && (bottom - top).is_finite() => {
+                            ((right - left).abs().max(1.0), (bottom - top).abs().max(1.0))
+                        }
+                        _ => (doc.page_width, doc.page_height),
+                    };
+                    if spread_pages.is_empty() && doc.pages.is_empty() {
+                        doc.page_width = w;
+                        doc.page_height = h;
+                    }
+                    spread_pages.push(DocumentPage::new(doc.pages.len() + spread_pages.len() + 1));
+                }
+            }
+
+            if spread_pages.is_empty() {
+                spread_pages.push(DocumentPage::new(doc.pages.len() + 1));
+            }
+
+            let page_w = doc.page_width;
+            let page_h = doc.page_height;
+            let mut item_y = (page_h - 54.0).max(54.0);
+            for child in &spread.children {
+                if let craft_idml::model::SpreadChild::Item(item) = child {
+                    match item.kind {
+                        craft_idml::model::ItemKind::TextFrame => {
+                            if let Some(story_id) = item.parent_story()
+                                && let Some(text) = stories_by_id.get(story_id)
+                            {
+                                used_story_ids.insert(story_id.to_string());
+                                if let Some(page) = spread_pages.first_mut() {
+                                    page.add_text(54.0, item_y, (page_w - 108.0).max(72.0), 20.0, text, 12.0);
+                                    item_y = (item_y - 24.0).max(36.0);
+                                }
+                            }
+                        }
+                        craft_idml::model::ItemKind::Rectangle | craft_idml::model::ItemKind::Oval | craft_idml::model::ItemKind::Polygon => {
+                            if let Some(page) = spread_pages.first_mut() {
+                                page.add_rectangle(54.0, (item_y - 40.0).max(36.0), 100.0, 40.0, None, Some([100, 100, 100]));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            doc.pages.extend(spread_pages);
+        }
+
+        if doc.pages.is_empty() {
+            return Err(EncoderError::InvalidContainer("IDML package contains no spreads or pages".to_string()));
+        }
+
+        // Attach any stories not referenced by a spread TextFrame onto the first page.
+        let mut leftover_y = (doc.page_height - 54.0).max(54.0);
+        let first_w = doc.page_width;
+        if let Some(first_page) = doc.pages.first_mut() {
+            for (story_id, text) in &stories_by_id {
+                if !used_story_ids.contains(story_id) {
+                    first_page.add_text(54.0, leftover_y, (first_w - 108.0).max(72.0), 20.0, text, 12.0);
+                    leftover_y = (leftover_y - 24.0).max(36.0);
+                }
+            }
+        }
+
         Ok(doc)
     }
 
@@ -630,22 +695,53 @@ impl DocumentCanvas {
     pub fn to_idml_bytes(&self) -> Result<Vec<u8>, EncoderError> {
         let mimetype = b"application/vnd.adobe.indesign-idml-package";
         let container_xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"designmap.xml\" media-type=\"text/xml\"/></rootfiles></container>";
-        let designmap_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<?aid style=\"50\" type=\"document\" readerVersion=\"6.0\" featureSet=\"257\" product=\"7.5(142)\"?>\n<Document xmlns:idPkg=\"http://schemas.adobe.com/indesign/idml/1.0/packaging\" DOMVersion=\"7.5\">\n  <!-- Converted by encoderCraft -->\n  <idPkg:Spread src=\"Spreads/Spread_1.xml\"/>\n</Document>\n".to_string();
+        let mut pages_xml = String::new();
+        let mut items_xml = String::new();
+        let mut stories: Vec<(String, String)> = Vec::new();
+        let mut designmap_includes = String::from("  <idPkg:Spread src=\"Spreads/Spread_1.xml\"/>\n");
+        let mut story_idx = 1usize;
+
+        for (idx, page) in self.pages.iter().enumerate() {
+            pages_xml.push_str(&format!("    <Page Self=\"Page_{}\" GeometricBounds=\"0 0 {} {}\"/>\n", idx + 1, self.page_height, self.page_width));
+            for item in &page.items {
+                if let DocumentItem::Text { text, .. } = item {
+                    let story_id = format!("Story_{story_idx}");
+                    let path = format!("Stories/{story_id}.xml");
+                    story_idx = story_idx.saturating_add(1);
+                    let escaped = quick_escape(text);
+                    let story_xml = format!(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<idPkg:Story xmlns:idPkg=\"http://schemas.adobe.com/indesign/idml/1.0/packaging\" DOMVersion=\"7.5\">\n  <Story Self=\"{story_id}\">\n    <ParagraphStyleRange>\n      <CharacterStyleRange>\n        <Content>{escaped}</Content>\n      </CharacterStyleRange>\n    </ParagraphStyleRange>\n  </Story>\n</idPkg:Story>\n"
+                    );
+                    designmap_includes.push_str(&format!("  <idPkg:Story src=\"{path}\"/>\n"));
+                    items_xml.push_str(&format!("    <TextFrame Self=\"Frame_{story_id}\" ParentStory=\"{story_id}\"/>\n"));
+                    stories.push((path, story_xml));
+                }
+            }
+        }
+        if pages_xml.is_empty() {
+            pages_xml.push_str(&format!("    <Page Self=\"Page_1\" GeometricBounds=\"0 0 {} {}\"/>\n", self.page_height, self.page_width));
+        }
+
+        let designmap_xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<?aid style=\"50\" type=\"document\" readerVersion=\"6.0\" featureSet=\"257\" product=\"7.5(142)\"?>\n<Document xmlns:idPkg=\"http://schemas.adobe.com/indesign/idml/1.0/packaging\" DOMVersion=\"7.5\">\n  <!-- Converted by encoderCraft -->\n{designmap_includes}</Document>\n"
+        );
         let spread_xml = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<idPkg:Spread xmlns:idPkg=\"http://schemas.adobe.com/indesign/idml/1.0/packaging\" DOMVersion=\"7.5\">\n  <Spread Self=\"Spread_1\" PageCount=\"{}\">\n    <Page Self=\"Page_1\" GeometricBounds=\"0 0 {} {}\"/>\n  </Spread>\n</idPkg:Spread>\n",
-            self.pages.len(),
-            self.page_height,
-            self.page_width
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<idPkg:Spread xmlns:idPkg=\"http://schemas.adobe.com/indesign/idml/1.0/packaging\" DOMVersion=\"7.5\">\n  <Spread Self=\"Spread_1\" PageCount=\"{}\">\n{pages_xml}{items_xml}  </Spread>\n</idPkg:Spread>\n",
+            self.pages.len().max(1)
         );
 
-        let files: &[(&str, &[u8])] = &[
-            ("mimetype", mimetype),
-            ("META-INF/container.xml", container_xml),
-            ("designmap.xml", designmap_xml.as_bytes()),
-            ("Spreads/Spread_1.xml", spread_xml.as_bytes()),
+        let mut owned_files: Vec<(String, Vec<u8>)> = vec![
+            ("mimetype".to_string(), mimetype.to_vec()),
+            ("META-INF/container.xml".to_string(), container_xml.to_vec()),
+            ("designmap.xml".to_string(), designmap_xml.into_bytes()),
+            ("Spreads/Spread_1.xml".to_string(), spread_xml.into_bytes()),
         ];
+        for (path, xml) in stories {
+            owned_files.push((path, xml.into_bytes()));
+        }
+        let files: Vec<(&str, &[u8])> = owned_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
 
-        Ok(create_zip_archive(files))
+        Ok(create_zip_archive(&files))
     }
 
     /// Exports document to an EPUB 3 digital publication zip package.
@@ -1093,6 +1189,34 @@ fn quick_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+fn collect_idml_story_text(nodes: &[craft_idml::model::TextNode], out: &mut String) {
+    collect_idml_story_text_bounded(nodes, out, 0);
+}
+
+fn collect_idml_story_text_bounded(nodes: &[craft_idml::model::TextNode], out: &mut String, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    for node in nodes {
+        match node {
+            craft_idml::model::TextNode::Paragraph(range) | craft_idml::model::TextNode::Character(range) => {
+                collect_idml_story_text_bounded(&range.children, out, depth + 1);
+            }
+            craft_idml::model::TextNode::Content(parts) => {
+                for part in parts {
+                    if let craft_idml::model::ContentPart::Text(s) = part {
+                        out.push_str(s);
+                    }
+                }
+            }
+            craft_idml::model::TextNode::Break if !out.is_empty() && !out.ends_with('\n') => {
+                out.push('\n');
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Simple CRC-32 (IEEE 802.3) implementation for uncompressed zip entries.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -1317,18 +1441,33 @@ mod tests {
     }
 
     #[test]
-    fn test_indd_and_idml_ingest() {
+    fn test_indd_unsupported_and_idml_roundtrip() {
         let mut indd_header = vec![0x06, 0x06, 0xED, 0xF5, 0xD8, 0x1D, 0x46, 0xE5, 0xBD, 0x31, 0xEF, 0xE7, 0xFE, 0x74, 0xB7, 0x1D];
         indd_header.extend_from_slice(b"ObjectStreams<spread page=\"1\"><story>Test Article</story></spread>");
 
-        let doc = DocumentCanvas::from_indd_bytes(&indd_header).expect("INDD should parse");
-        assert_eq!(doc.title, "Imported InDesign Document");
+        assert!(matches!(DocumentCanvas::from_indd_bytes(&indd_header), Err(EncoderError::UnsupportedCodec(_))));
+        assert!(matches!(DocumentCanvas::from_indd_bytes(b"NOT_INDD"), Err(EncoderError::InvalidContainer(_))));
 
-        let idml = doc.to_idml_bytes().expect("IDML export should succeed");
+        let mut source = DocumentCanvas::new("Roundtrip");
+        source.pages[0].add_text(54.0, 720.0, 400.0, 20.0, "Real IDML Story Content", 14.0);
+        let idml = source.to_idml_bytes().expect("IDML export should succeed");
         assert!(idml.starts_with(b"PK\x03\x04"));
 
         let reimported = DocumentCanvas::from_idml_bytes(&idml).expect("IDML reimport should succeed");
-        assert_eq!(reimported.title, "Imported IDML Package");
+        assert_eq!(reimported.pages.len(), 1);
+        let texts: Vec<&str> = reimported.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DocumentItem::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["Real IDML Story Content"]);
+
+        // Reject corrupt/non-IDML ZIP.
+        let fake_zip = create_zip_archive(&[("hello.txt", b"not idml")]);
+        assert!(DocumentCanvas::from_idml_bytes(&fake_zip).is_err());
     }
 
     fn three_page_doc() -> DocumentCanvas {

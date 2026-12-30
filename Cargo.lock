@@ -1077,6 +1077,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-aep"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
+
+[[package]]
 name = "craft-appkit"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
@@ -1267,6 +1272,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-dxf"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
+dependencies = [
+ "craft-codepage",
+ "encoding_rs",
+ "kurbo",
+ "log",
+ "thiserror 2.0.27",
+]
+
+[[package]]
 name = "craft-exr"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
@@ -1375,6 +1392,16 @@ dependencies = [
  "unicode-bidi",
  "windows-registry",
  "writeable",
+]
+
+[[package]]
+name = "craft-idml"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
+dependencies = [
+ "craft-xml",
+ "craft-zip",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2784,10 +2811,12 @@ version = "0.1.0-beta.3"
 dependencies = [
  "chrono",
  "craft-aaf",
+ "craft-aep",
  "craft-atomic",
  "craft-audio",
  "craft-captions",
  "craft-docx",
+ "craft-idml",
  "craft-image-codecs",
  "craft-media",
  "craft-mesh",
@@ -2882,6 +2911,9 @@ dependencies = [
 name = "encodercraft-spatial-io"
 version = "0.1.0-beta.3"
 dependencies = [
+ "craft-dxf",
+ "craft-mesh",
+ "craft-usd",
  "encodercraft-core",
  "proptest",
  "serde",
@@ -6124,7 +6156,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -9121,7 +9153,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

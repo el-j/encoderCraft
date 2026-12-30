@@ -1362,19 +1362,19 @@ impl TranscodePipeline {
                 std::fs::write(&target.output_path, usdz_bytes).map_err(|e| EncoderError::Io(format!("failed to write USDZ file: {e}")))?;
             }
             ContainerType::Usdc => {
-                let usdc_bytes = encodercraft_spatial_io::write_usdc(&mesh);
+                let usdc_bytes = encodercraft_spatial_io::write_usdc(&mesh)?;
                 std::fs::write(&target.output_path, usdc_bytes).map_err(|e| EncoderError::Io(format!("failed to write USDC file: {e}")))?;
             }
             ContainerType::Fbx => {
-                let fbx_bytes = encodercraft_spatial_io::write_fbx_binary(&mesh);
-                std::fs::write(&target.output_path, fbx_bytes).map_err(|e| EncoderError::Io(format!("failed to write FBX file: {e}")))?;
+                let fbx_text = encodercraft_spatial_io::write_fbx_ascii(&mesh);
+                std::fs::write(&target.output_path, fbx_text.as_bytes()).map_err(|e| EncoderError::Io(format!("failed to write FBX file: {e}")))?;
             }
             ContainerType::Collada => {
                 let dae_text = encodercraft_spatial_io::write_collada(&mesh);
                 std::fs::write(&target.output_path, dae_text.as_bytes()).map_err(|e| EncoderError::Io(format!("failed to write DAE file: {e}")))?;
             }
             ContainerType::Alembic => {
-                let abc_bytes = encodercraft_spatial_io::write_alembic_ogawa(&mesh);
+                let abc_bytes = encodercraft_spatial_io::write_alembic_ogawa(&mesh)?;
                 std::fs::write(&target.output_path, abc_bytes).map_err(|e| EncoderError::Io(format!("failed to write ABC file: {e}")))?;
             }
             ContainerType::Splat => {
@@ -3523,13 +3523,38 @@ mod tests {
         indd_bytes.extend_from_slice(b"ObjectStreams<spread><story>Spring Collection</story></spread>");
         std::fs::write(&indd_in, &indd_bytes).unwrap();
 
+        // Binary INDD import is honestly rejected until craft-indd/indd-utils is enabled.
+        let indd_spec = CraftJobSpec {
+            version: "1.0".into(),
+            job_id: "test-indd-unsupported".into(),
+            client_info: ClientInfo { app_name: "designcraft".into(), app_version: "1.0".into(), pid: 101, user_notes: None },
+            priority: JobPriority::Normal,
+            start_policy: StartPolicy::AutoStart,
+            source: SourceDescriptor::File { path: indd_in, start_tick: None, duration_ticks: None, timebase: None },
+            targets: vec![OutputTarget {
+                target_id: "t_designcraft".into(),
+                output_path: designcraft_out.clone(),
+                preset_name: "ArtCraft Native DesignCraft".into(),
+                container: ContainerType::ArtcraftDesigncraft,
+                ..Default::default()
+            }],
+        };
+        let indd_err = TranscodePipeline::new(indd_spec).execute().expect_err("INDD stub must be rejected");
+        assert!(indd_err.to_string().contains("not enabled"), "unexpected INDD error: {indd_err}");
+
+        // Real IDML input -> DesignCraft, IDML, PDF/X-4.
+        let idml_in = dir.path().join("brochure.idml");
+        let mut src_doc = crate::document::DocumentCanvas::new("Spring Brochure");
+        src_doc.pages[0].add_text(54.0, 720.0, 400.0, 20.0, "Spring Collection", 14.0);
+        std::fs::write(&idml_in, src_doc.to_idml_bytes().unwrap()).unwrap();
+
         let spec = CraftJobSpec {
             version: "1.0".into(),
             job_id: "test-prepress-job".into(),
             client_info: ClientInfo { app_name: "designcraft".into(), app_version: "1.0".into(), pid: 101, user_notes: None },
             priority: JobPriority::Normal,
             start_policy: StartPolicy::AutoStart,
-            source: SourceDescriptor::File { path: indd_in, start_tick: None, duration_ticks: None, timebase: None },
+            source: SourceDescriptor::File { path: idml_in, start_tick: None, duration_ticks: None, timebase: None },
             targets: vec![
                 OutputTarget {
                     target_id: "t_designcraft".into(),
@@ -4362,8 +4387,9 @@ mod tests {
     fn test_motion_and_nle_pipeline() {
         let tmp = tempfile::tempdir().unwrap();
 
-        // 1. Motion Graphics: AEP -> EffectCraft
+        // 1. Motion Graphics: truncated/fake AEP is honestly rejected; real EffectCraft -> EffectCraft + AEP.
         let aep_in = tmp.path().join("motion.aep");
+        let effectcraft_in = tmp.path().join("source.effectcraft");
         let effectcraft_out = tmp.path().join("motion.effectcraft");
         let aep_out = tmp.path().join("exported.aep");
 
@@ -4376,13 +4402,33 @@ mod tests {
         rifx.extend_from_slice(&1080u32.to_be_bytes());
         std::fs::write(&aep_in, &rifx).unwrap();
 
+        let bad_aep_spec = CraftJobSpec {
+            version: "1.0".into(),
+            job_id: "job-bad-aep".into(),
+            client_info: ClientInfo { app_name: "effectcraft".into(), app_version: "1.0".into(), pid: 10, user_notes: None },
+            priority: JobPriority::Normal,
+            start_policy: StartPolicy::AutoStart,
+            source: SourceDescriptor::File { path: aep_in, start_tick: None, duration_ticks: None, timebase: None },
+            targets: vec![OutputTarget {
+                target_id: "t_eff".into(),
+                container: ContainerType::ArtcraftEffectcraft,
+                output_path: effectcraft_out.clone(),
+                ..Default::default()
+            }],
+        };
+        assert!(TranscodePipeline::new(bad_aep_spec).execute().is_err());
+
+        let mut src_motion = crate::project::MotionProject::new("Motion Source");
+        src_motion.add_comp(crate::project::MotionComp::new("Main", 1920, 1080, 29.97, 150));
+        std::fs::write(&effectcraft_in, src_motion.to_effectcraft_binary().unwrap()).unwrap();
+
         let motion_spec = CraftJobSpec {
             version: "1.0".into(),
             job_id: "job-motion".into(),
             client_info: ClientInfo { app_name: "effectcraft".into(), app_version: "1.0".into(), pid: 10, user_notes: None },
             priority: JobPriority::Normal,
             start_policy: StartPolicy::AutoStart,
-            source: SourceDescriptor::File { path: aep_in, start_tick: None, duration_ticks: None, timebase: None },
+            source: SourceDescriptor::File { path: effectcraft_in, start_tick: None, duration_ticks: None, timebase: None },
             targets: vec![
                 OutputTarget {
                     target_id: "t_eff".into(),
