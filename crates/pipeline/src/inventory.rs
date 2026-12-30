@@ -76,7 +76,7 @@ pub fn inspect_bytes(bytes: &[u8]) -> SourceInventory {
                         width: c.width,
                         height: c.height,
                         fps: c.fps,
-                        duration_secs: (c.fps > 0.0).then(|| c.duration_frames as f64 / c.fps),
+                        duration_secs: (c.fps > 0.0).then_some(c.duration_frames as f64 / c.fps),
                     })
                     .collect(),
                 ..SourceInventory::default()
@@ -104,7 +104,7 @@ fn timeline_inventory(p: &TimelineProject) -> SourceInventory {
                 width: s.width,
                 height: s.height,
                 fps: s.fps,
-                duration_secs: (s.timebase > 0 && s.duration_ticks > 0).then(|| s.duration_ticks as f64 / s.timebase as f64),
+                duration_secs: (s.timebase > 0 && s.duration_ticks > 0).then_some(s.duration_ticks as f64 / s.timebase as f64),
             })
             .collect(),
         ..SourceInventory::default()
