@@ -121,6 +121,13 @@ impl EncoderCraftApp {
         encodercraft_pipeline::init_universal_media_openers();
         let brightness = Brightness::Dark;
         let tokens = Tokens::for_brightness(brightness);
+        let interrupted_count = queue_mgr.interrupted_job_ids().len();
+        let conversion_status = (interrupted_count > 0).then(|| {
+            crate::i18n::fill(
+                "Recovered {count} interrupted job(s) from previous session; partial temp files were cleaned.",
+                &[("count", &interrupted_count.to_string())],
+            )
+        });
 
         Self {
             queue_mgr,
@@ -177,7 +184,7 @@ impl EncoderCraftApp {
             last_saved_workspaces: None,
             fonts_language: None,
             pending_conversion_approvals: VecDeque::new(),
-            conversion_status: None,
+            conversion_status,
             control: None,
             control_shots: Vec::new(),
         }

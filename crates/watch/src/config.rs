@@ -52,6 +52,15 @@ pub struct WatchFolderConfig {
     pub settle_delay_ms: u64,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Also scan sub-folders of `watch_dir` (never the output or post-process folders).
+    #[serde(default)]
+    pub recursive: bool,
+    /// Only ingest these extensions (`mov`, `.mov` or `*.mov`, case-insensitive); empty accepts every file.
+    #[serde(default)]
+    pub include_extensions: Vec<String>,
+    /// Skip files whose name or relative path matches one of these `*` / `?` patterns (case-insensitive).
+    #[serde(default)]
+    pub ignore_patterns: Vec<String>,
 }
 
 fn default_settle_delay() -> u64 {
@@ -74,6 +83,9 @@ impl WatchFolderConfig {
             post_action: PostProcessAction::LeaveInPlace,
             settle_delay_ms: 2000, // 2 second default settle delay
             enabled: true,
+            recursive: false,
+            include_extensions: Vec::new(),
+            ignore_patterns: Vec::new(),
         }
     }
 

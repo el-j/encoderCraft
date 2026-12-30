@@ -55,7 +55,7 @@ pub fn increment_path_stem(path: &Path, existing_paths: &[PathBuf]) -> PathBuf {
     loop {
         let new_file_name = if ext.is_empty() { format!("{base}_{counter}") } else { format!("{base}_{counter}.{ext}") };
         let candidate = parent.join(new_file_name);
-        if !existing_paths.iter().any(|p| p == &candidate) {
+        if !existing_paths.iter().any(|p| p == &candidate) && std::fs::symlink_metadata(&candidate).is_err() {
             return candidate;
         }
         if let Some(next) = counter.checked_add(1) {
@@ -116,19 +116,26 @@ impl QueueManager {
     /// Creates a queue manager persisted to disk at the specified journal path.
     pub fn new_persisted(journal_path: PathBuf) -> Result<Self, EncoderError> {
         let mut journal = load_journal(&journal_path)?;
-        // A job left `Processing` by a crash or forced exit is picked up again.
+        let mut recovered_any = false;
+        // A job left `Processing` by a crash or forced exit is cleaned, flagged interrupted, and picked up again.
         for job in &mut journal.jobs {
             if matches!(job.status, JobStatus::Processing) {
+                crate::state::cleanup_staged_partials_for_job(&job.spec);
                 job.status = JobStatus::Queued;
+                job.interrupted_by_crash = true;
                 job.progress_percent = 0.0;
                 job.current_fps = 0.0;
                 job.target_eta_seconds = None;
+                job.error_message = Some("Interrupted by unexpected process exit; partial temp outputs cleaned and reset to Queued".into());
+                recovered_any = true;
+            } else if job.interrupted_by_crash {
+                recovered_any = true;
             }
         }
         let parallelism = journal.active_parallelism.clamp(1, MAX_PARALLELISM);
         let mut registry = ProviderRegistry::new();
         registry.discover(&encodercraft_core::default_provider_directories());
-        Ok(Self {
+        let mgr = Self {
             journal_path: Some(journal_path),
             conversion_preferences_path: Mutex::new(None),
             conversion_preferences_memory: Mutex::new(None),
@@ -141,7 +148,17 @@ impl QueueManager {
             paused: AtomicBool::new(false),
             pipeline_limits: PipelineLimits::default(),
             providers: Arc::new(Mutex::new(registry)),
-        })
+        };
+        if recovered_any {
+            mgr.persist_state()?;
+        }
+        Ok(mgr)
+    }
+
+    /// Returns job IDs that were recovered after an unexpected exit and have not yet been restarted.
+    pub fn interrupted_job_ids(&self) -> Vec<String> {
+        let lock = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        lock.jobs.iter().filter(|j| j.interrupted_by_crash).map(|j| j.spec.job_id.clone()).collect()
     }
 
     /// Returns the active provider registry.
@@ -506,6 +523,7 @@ impl QueueManager {
         let mut lock = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let job = lock.jobs.iter_mut().find(|j| matches!(j.status, JobStatus::Queued))?;
         job.status = JobStatus::Processing;
+        job.interrupted_by_crash = false;
         job.progress_percent = 0.0;
         job.current_fps = 0.0;
         job.target_eta_seconds = None;
@@ -814,6 +832,7 @@ impl QueueManager {
             .ok_or_else(|| EncoderError::InvalidJobSpec(format!("job '{job_id}' not found in queue")))?;
 
         job.status = JobStatus::Queued;
+        job.interrupted_by_crash = false;
         job.progress_percent = 0.0;
         job.error_message = None;
         job.current_fps = 0.0;
@@ -1754,5 +1773,38 @@ mod tests {
         assert_eq!(collisions.len(), 1);
         assert_eq!(collisions[0].0, shared_path);
         assert_eq!(collisions[0].1, vec!["job-c1", "job-c2"]);
+    }
+
+    #[test]
+    fn increment_path_stem_skips_existing_files_on_disk() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().join("video.mp4");
+        let existing_on_disk = dir.path().join("video_1.mp4");
+        std::fs::write(&existing_on_disk, b"existing").unwrap();
+        assert_eq!(increment_path_stem(&base, &[]), dir.path().join("video_2.mp4"));
+    }
+
+    #[test]
+    fn crash_recovery_flags_interrupted_jobs_and_cleans_partials() {
+        let dir = tempdir().unwrap();
+        let journal_path = dir.path().join("journal.json");
+        let out_path = dir.path().join("out.mp4");
+        let partial_path = dir.path().join(".out.mp4.99999.0.partial");
+        std::fs::write(&partial_path, b"half-written").unwrap();
+
+        let queue = QueueManager::new_persisted(journal_path.clone()).unwrap();
+        let mut spec = make_test_spec("crash-partial", JobPriority::Normal);
+        spec.targets[0].output_path = out_path;
+        queue.submit_job(spec).unwrap();
+        queue.claim_next().unwrap();
+        queue.persist_state().unwrap();
+        drop(queue);
+
+        let reloaded = QueueManager::new_persisted(journal_path).unwrap();
+        let jobs = reloaded.list_jobs();
+        assert_eq!(jobs[0].status, JobStatus::Queued);
+        assert!(jobs[0].interrupted_by_crash);
+        assert_eq!(reloaded.interrupted_job_ids(), vec!["crash-partial"]);
+        assert!(!partial_path.exists(), "orphaned .partial file must be cleaned on recovery");
     }
 }
