@@ -82,6 +82,20 @@ impl AutomationRoots {
             }
             return Ok(());
         }
+        if command_id == "media.create_folder" {
+            if let Some(val) = params.get_mut("path") {
+                self.sanitize_json_paths(val, PathAccess::WriteDir)?;
+            }
+            return Ok(());
+        }
+        if command_id == "media.rename_item" {
+            for key in ["sourcePath", "source_path", "destinationPath", "destination_path"] {
+                if let Some(val) = params.get_mut(key) {
+                    self.sanitize_json_paths(val, PathAccess::WriteFile)?;
+                }
+            }
+            return Ok(());
+        }
         self.sanitize_value_paths(params)
     }
 

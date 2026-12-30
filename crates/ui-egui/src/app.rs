@@ -1182,7 +1182,7 @@ impl EncoderCraftApp {
     /// queue items if configured in preferences.
     pub fn on_exit(&mut self) {
         if self.prefs_state.prefs.remove_finished_on_exit {
-            let _ = self.queue_mgr.clear_completed_jobs();
+            self.dispatch_engine_command("queue.clear_finished", serde_json::json!({}));
         }
         self.updater.start_pending_update();
     }
@@ -1358,7 +1358,7 @@ impl EncoderCraftApp {
             has_pending_jobs,
             is_worker_active,
         ) {
-            let _ = self.queue_mgr.start_queue();
+            self.dispatch_engine_command("queue.start", serde_json::json!({}));
         }
 
         let is_hovering = ui.input(|i| !i.raw.hovered_files.is_empty());

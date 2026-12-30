@@ -478,8 +478,8 @@ pub fn render_media_browser(
                         let name = state.new_folder_input.trim();
                         if !name.is_empty() {
                             let new_dir = state.model.location().join(name);
-                            match std::fs::create_dir(&new_dir) {
-                                Ok(()) => {
+                            match commands.dispatch(queue_mgr, "media.create_folder", serde_json::json!({ "path": new_dir })) {
+                                Ok(_) => {
                                     state.creating_folder = false;
                                     state.model.refresh();
                                 }
@@ -524,8 +524,12 @@ pub fn render_media_browser(
             if !trimmed.is_empty() {
                 let new_path = target_path.with_file_name(trimmed);
                 if new_path != target_path {
-                    match std::fs::rename(&target_path, &new_path) {
-                        Ok(()) => {
+                    match commands.dispatch(
+                        queue_mgr,
+                        "media.rename_item",
+                        serde_json::json!({ "sourcePath": target_path, "destinationPath": new_path }),
+                    ) {
+                        Ok(_) => {
                             state.rename_target = None;
                             state.model.refresh();
                         }
@@ -681,8 +685,8 @@ fn entry_menu(
     if let Some(parent) = state.model.location().parent() {
         let dest = parent.join(&e.name);
         if ui.button(tl!("Move to Parent Folder")).clicked() {
-            match std::fs::rename(&e.path, &dest) {
-                Ok(()) => state.model.refresh(),
+            match commands.dispatch(queue_mgr, "media.rename_item", serde_json::json!({ "sourcePath": e.path, "destinationPath": dest })) {
+                Ok(_) => state.model.refresh(),
                 Err(err) => state.model.error = Some(crate::i18n::fill("Move failed: {error}", &[("error", &err.to_string())])),
             }
             ui.close();
