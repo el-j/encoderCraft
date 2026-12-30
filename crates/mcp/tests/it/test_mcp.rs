@@ -332,7 +332,7 @@ fn test_mcp_enforces_automation_read_and_write_roots() {
 
     let roots = AutomationRoots::new(read_dir.path(), write_dir.path()).unwrap();
     let queue_mgr = Arc::new(QueueManager::new_in_memory());
-    let server = McpServer::with_roots(queue_mgr, Arc::new(Mutex::new(PresetRegistry::default())), roots);
+    let server = McpServer::with_roots(queue_mgr, Arc::new(Mutex::new(PresetRegistry::default())), roots.clone());
 
     // Allowed inside roots
     let probe_ok = call_tool(&server, 1, "encodercraft_probe_media", json!({ "path": in_read.to_string_lossy() }));
@@ -415,4 +415,80 @@ fn test_mcp_enforces_automation_read_and_write_roots() {
         std::os::unix::fs::symlink(&out_read, &link).unwrap();
         assert_tool_refused(&server, 11, "encodercraft_probe_media", json!({ "path": link.to_string_lossy() }));
     }
+
+    // Relative path in encodercraft_execute_command is rewritten to the canonical root (never CWD).
+    let rel_probe = call_tool(
+        &server,
+        12,
+        "encodercraft_execute_command",
+        json!({ "command_id": "media.source_properties", "params": { "path": "inside.wav" } }),
+    );
+    assert_eq!(rel_probe["container"], "Wav");
+    let rel_export =
+        call_tool(&server, 13, "encodercraft_execute_command", json!({ "command_id": "preset.export", "params": { "path": "bundle.json" } }));
+    assert_eq!(std::path::PathBuf::from(rel_export["path"].as_str().unwrap()), std::fs::canonicalize(write_dir.path()).unwrap().join("bundle.json"));
+    assert!(write_dir.path().join("bundle.json").exists());
+
+    // Root-equality sibling escape: file outputs cannot equal write_root itself, while output_dir may.
+    assert_tool_refused(
+        &server,
+        14,
+        "encodercraft_submit_transcode",
+        json!({
+            "source_path": in_read.to_string_lossy(),
+            "preset_name": "Lossless FLAC Master (24-bit 48kHz)",
+            "output_path": write_dir.path().to_string_lossy(),
+        }),
+    );
+    assert_tool_refused(
+        &server,
+        15,
+        "encodercraft_execute_command",
+        json!({
+            "command_id": "preset.export",
+            "params": { "path": write_dir.path().to_string_lossy() },
+        }),
+    );
+    let set_root_dir = call_tool(
+        &server,
+        16,
+        "encodercraft_set_output_dir",
+        json!({
+            "job_ids": [],
+            "output_dir": write_dir.path().to_string_lossy(),
+        }),
+    );
+    assert_eq!(set_root_dir["modifiedCount"].as_u64(), Some(0));
+
+    // Host-state / $HOME config commands are refused under automation roots.
+    for (idx, cmd) in ["preferences.update", "watch.add_folder", "workspace.save", "keyboard_shortcuts.save", "provider.enable", "app.log_files"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_tool_refused(&server, 20 + idx as u64, "encodercraft_execute_command", json!({ "command_id": cmd, "params": {} }));
+    }
+
+    // PostProcessAction (tagged and externally tagged), defaultOutputDir, and mutating watchDir checks.
+    let read_only_sub = read_dir.path().join("ro_watch");
+    std::fs::create_dir_all(&read_only_sub).unwrap();
+    let mut bad_post_action = json!({ "postAction": { "action": "moveToProcessed", "path": read_only_sub.to_string_lossy() } });
+    assert!(roots.sanitize_command_params("queue.list", &mut bad_post_action).is_err());
+
+    let mut bad_ext_post_action = json!({ "postAction": { "MoveToArchive": outside_dir.path().to_string_lossy() } });
+    assert!(roots.sanitize_command_params("queue.list", &mut bad_ext_post_action).is_err());
+
+    let mut bad_default_out = json!({ "defaultOutputDir": outside_dir.path().to_string_lossy() });
+    assert!(roots.sanitize_command_params("queue.list", &mut bad_default_out).is_err());
+
+    let mut bad_mutating_watch = json!({
+        "watchDir": read_only_sub.to_string_lossy(),
+        "postAction": { "action": "deleteSource" }
+    });
+    assert!(roots.sanitize_command_params("queue.list", &mut bad_mutating_watch).is_err());
+
+    let mut ok_post_action = json!({ "postAction": { "action": "moveToErrors", "path": "errs" }, "defaultOutputDir": "defs" });
+    roots.sanitize_command_params("queue.list", &mut ok_post_action).unwrap();
+    let canon_write = std::fs::canonicalize(write_dir.path()).unwrap();
+    assert_eq!(ok_post_action["postAction"]["path"], canon_write.join("errs").to_string_lossy().as_ref());
+    assert_eq!(ok_post_action["defaultOutputDir"], canon_write.join("defs").to_string_lossy().as_ref());
 }

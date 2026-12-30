@@ -1153,8 +1153,8 @@ fn cmd_mcp(args: &[String]) -> Result<(), EncoderError> {
             .map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")));
     }
     let queue_mgr = Arc::new(QueueManager::new_in_memory());
-    configure_default_preferences(&queue_mgr);
-    let preset_registry = Arc::new(Mutex::new(default_preset_registry()));
+    queue_mgr.set_conversion_preferences_memory();
+    let preset_registry = Arc::new(Mutex::new(PresetRegistry::new(None)));
     let server = McpServer::with_roots(queue_mgr, preset_registry, roots);
     server.run_stdio(stdin.lock(), stdout.lock()).map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")))
 }
