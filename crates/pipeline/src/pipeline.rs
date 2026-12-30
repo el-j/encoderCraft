@@ -2199,7 +2199,7 @@ impl TranscodePipeline {
         let codec_kind = VideoCodecKind::H264;
         let codec_kind = resolve_codec(target, codec_kind)?;
         let pixel_format = target_pixel_format(target)?;
-        let mut encoder = self.create_video_encoder(target, codec_kind, dims, fps, &encode_params(target))?;
+        let mut encoder = self.create_video_encoder(target, codec_kind, dims, fps, &EncodeParams { annex_b: true, ..encode_params(target) })?;
 
         let staged = StagedOutput::new(&target.output_path)?;
         let out_file = std::fs::OpenOptions::new()
