@@ -1572,7 +1572,7 @@ fn render_grouped_job_row(
 
             // Status Column
             render_column_cell(ui, cols.status, tokens.row_height, |ui| {
-                render_status_chip(ui, &job.status, tokens);
+                render_status_chip(ui, &job.status, job.interrupted_by_crash, tokens);
                 if job.status == JobStatus::Processing {
                     let progress = (job.progress_percent / 100.0).clamp(0.0, 1.0) as f32;
                     let pbar = egui::ProgressBar::new(progress).desired_width(45.0);
@@ -2079,8 +2079,9 @@ fn render_job_context_menu(
     }
 }
 
-fn render_status_chip(ui: &mut Ui, status: &JobStatus, tokens: &Tokens) {
+fn render_status_chip(ui: &mut Ui, status: &JobStatus, interrupted: bool, tokens: &Tokens) {
     let (text, color) = match status {
+        JobStatus::Queued if interrupted => ("Interrupted", tokens.status_paused),
         JobStatus::Queued => ("Queued", tokens.status_queued),
         JobStatus::Processing => ("Encoding", tokens.status_processing),
         JobStatus::Paused => ("Paused", tokens.status_paused),

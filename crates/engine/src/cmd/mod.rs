@@ -774,6 +774,13 @@ impl CommandRegistry {
             Ok(serde_json::json!({ "jobIds": job_ids }))
         }));
 
+        self.register(CommandSpec::new(
+            "queue.interrupted",
+            "List Interrupted Jobs",
+            "Returns IDs of jobs recovered after an unexpected process exit",
+            |q, _| Ok(serde_json::json!({ "jobIds": q.interrupted_job_ids() })),
+        ));
+
         for (command_id, output) in
             [("queue.reveal_output", true), ("queue.copy_output_path", true), ("queue.reveal_source", false), ("queue.copy_source_path", false)]
         {

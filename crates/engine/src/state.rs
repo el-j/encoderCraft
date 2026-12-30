@@ -48,6 +48,8 @@ pub struct QueuedJob {
     pub added_at_unix_ms: u64,
     pub completed_at_unix_ms: Option<u64>,
     pub error_message: Option<String>,
+    #[serde(default)]
+    pub interrupted_by_crash: bool,
 }
 
 impl QueuedJob {
@@ -65,6 +67,7 @@ impl QueuedJob {
             added_at_unix_ms: now,
             completed_at_unix_ms: None,
             error_message: None,
+            interrupted_by_crash: false,
         }
     }
 }
@@ -297,6 +300,30 @@ pub fn save_journal_atomic(journal_path: &Path, journal: &QueueJournal) -> Resul
     write_res
 }
 
+/// Removes orphaned `.{output_name}.{pid}.{seq}.partial` staged temp files left by a crashed encode.
+pub fn cleanup_staged_partials_for_job(spec: &CraftJobSpec) {
+    for target in &spec.targets {
+        let Some(output_name) = target.output_path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let parent = match target.output_path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        let prefix = format!(".{output_name}.");
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(&prefix) && name.ends_with(".partial") && entry.file_type().is_ok_and(|t| t.is_file()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 /// Loads the queue journal from disk, recovering from interrupted jobs if necessary.
 pub fn load_journal(journal_path: &Path) -> Result<QueueJournal, EncoderError> {
     if !journal_path.exists() {
@@ -307,11 +334,16 @@ pub fn load_journal(journal_path: &Path) -> Result<QueueJournal, EncoderError> {
     let mut journal: QueueJournal =
         serde_json::from_reader(file).map_err(|e| EncoderError::Internal(format!("failed to deserialize queue journal: {e}")))?;
 
-    // Crash recovery: Any job that was `Processing` when the process exited becomes `Queued` (or marked interrupted)
+    // Crash recovery: clean orphaned partial outputs, mark the job as interrupted, and requeue it.
     for job in &mut journal.jobs {
         if matches!(job.status, JobStatus::Processing) {
+            cleanup_staged_partials_for_job(&job.spec);
             job.status = JobStatus::Queued;
-            job.error_message = Some("Job was interrupted by unexpected process exit; reset to Queued".into());
+            job.interrupted_by_crash = true;
+            job.progress_percent = 0.0;
+            job.current_fps = 0.0;
+            job.target_eta_seconds = None;
+            job.error_message = Some("Interrupted by unexpected process exit; partial temp outputs cleaned and reset to Queued".into());
         }
     }
 
