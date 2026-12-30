@@ -599,11 +599,7 @@ fn sanitize_file_component(name: &str) -> String {
 
 /// Decodes an audio file, folds it to mono or stereo and resamples it to `session_rate`.
 fn decode_source(path: &Path, session_rate: u32) -> Result<Vec<Vec<f32>>, EncoderError> {
-    let meta = std::fs::metadata(path).map_err(|e| EncoderError::Io(format!("failed to stat clip source `{}`: {e}", path.display())))?;
-    if meta.len() > MAX_SOURCE_FILE_BYTES {
-        return Err(EncoderError::InvalidJobSpec(format!("clip source `{}` exceeds the {MAX_SOURCE_FILE_BYTES} byte limit", path.display())));
-    }
-    let bytes = std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read clip source `{}`: {e}", path.display())))?;
+    let bytes = encodercraft_core::read_file_bounded(path, MAX_SOURCE_FILE_BYTES)?;
     let (_info, decoded) = craft_audio::decode(&bytes, None)
         .map_err(|e| EncoderError::InvalidJobSpec(format!("failed to decode clip source `{}`: {e}", path.display())))?;
     drop(bytes);

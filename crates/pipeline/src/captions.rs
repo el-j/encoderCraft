@@ -21,7 +21,7 @@ pub struct CaptionTrack {
 impl CaptionTrack {
     /// Loads and automatically detects the format of a caption file from disk.
     pub fn from_file(path: &Path) -> Result<Self, EncoderError> {
-        let bytes = std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read caption file {}: {e}", path.display())))?;
+        let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_TEXT_FILE_BYTES)?;
         let ext = path.extension().and_then(|s| s.to_str());
         Self::from_bytes(&bytes, ext)
     }

@@ -321,7 +321,7 @@ impl PreviewState {
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         match ext.as_str() {
             "wav" | "mp3" | "flac" | "aiff" | "aif" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "caf" => {
-                if let Ok(bytes) = std::fs::read(path)
+                if let Ok(bytes) = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)
                     && let Ok(buffer) = encodercraft_audio_dsp::io::decode_audio(&bytes)
                 {
                     let sample_rate = buffer.sample_rate;
@@ -362,8 +362,8 @@ impl PreviewState {
             }
             "docx" | "pdf" | "md" | "markdown" | "html" | "htm" | "txt" | "idml" | "indd" | "epub" | "pptx" => {
                 let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Document".to_string());
-                let bytes = std::fs::read(path).unwrap_or_default();
-                let text_res = std::fs::read_to_string(path);
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES).unwrap_or_default();
+                let text_res = std::str::from_utf8(&bytes);
 
                 let canvas_res = match ext.as_str() {
                     "docx" => encodercraft_pipeline::document::DocumentCanvas::from_docx_bytes(&bytes),
@@ -437,8 +437,8 @@ impl PreviewState {
                 }));
             }
             "svg" | "eps" | "ai" | "wmf" | "vectorcraft" => {
-                let bytes = std::fs::read(path).unwrap_or_default();
-                let text_res = std::fs::read_to_string(path);
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES).unwrap_or_default();
+                let text_res = std::str::from_utf8(&bytes);
 
                 let canvas_res = match ext.as_str() {
                     "svg" => {
@@ -487,8 +487,8 @@ impl PreviewState {
                 }));
             }
             "stl" | "obj" | "step" | "stp" | "glb" | "gltf" | "ply" | "usdz" | "usdc" => {
-                let bytes = std::fs::read(path).unwrap_or_default();
-                let text_res = std::fs::read_to_string(path);
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES).unwrap_or_default();
+                let text_res = std::str::from_utf8(&bytes);
 
                 let mesh_res = match ext.as_str() {
                     "stl" => encodercraft_spatial_io::stl::parse_stl(&bytes),
@@ -910,7 +910,7 @@ fn paint_document_preview(
             None => true,
         };
         if needs_load
-            && let Ok(bytes) = std::fs::read(&doc.path)
+            && let Ok(bytes) = encodercraft_core::read_file_bounded(&doc.path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)
             && let Ok((width, height, rgba)) = encodercraft_pipeline::render_pdf_page_to_rgba(&bytes, doc.current_page, 960.0)
         {
             let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
@@ -1014,7 +1014,8 @@ fn paint_vector_preview(ctx: &egui::Context, painter: &egui::Painter, frame_rect
     painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(24, 25, 28));
 
     if vec_prev.texture.is_none()
-        && let Ok(canvas) = encodercraft_image_codecs::vector::VectorCanvas::from_svg(&std::fs::read_to_string(&vec_prev.path).unwrap_or_default())
+        && let Ok(text) = encodercraft_core::read_to_string_bounded(&vec_prev.path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)
+        && let Ok(canvas) = encodercraft_image_codecs::vector::VectorCanvas::from_svg(&text)
     {
         let rgba = canvas.render_to_rgba8();
         let w = (canvas.width.max(1.0).round() as usize).min(2048);

@@ -186,7 +186,7 @@ impl ClipStitcher {
 
         let mut decoded_buffers = Vec::with_capacity(audio_paths.len());
         for p in audio_paths {
-            let file_bytes = std::fs::read(p).map_err(|e| EncoderError::Io(format!("failed to read audio input {}: {e}", p.display())))?;
+            let file_bytes = encodercraft_core::read_file_bounded(p, encodercraft_core::MAX_MEDIA_BUFFER_BYTES)?;
             let audio_buf = encodercraft_audio_dsp::decode_audio(&file_bytes)?;
             decoded_buffers.push(audio_buf);
         }
