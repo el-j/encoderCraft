@@ -243,15 +243,11 @@ impl WorkspaceSet {
     }
 
     pub fn load(path: &Path) -> Self {
-        let result = std::fs::metadata(path).and_then(|metadata| {
-            if metadata.len() > MAX_WORKSPACE_BYTES {
-                return Err(std::io::Error::other("workspace file exceeds the size limit"));
-            }
-            std::fs::read_to_string(path)
-        });
-        match result {
+        if !path.exists() {
+            return Self::default();
+        }
+        match encodercraft_core::read_to_string_bounded(path, MAX_WORKSPACE_BYTES) {
             Ok(text) => Self::from_json(&text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(error) => {
                 log::warn!("could not load workspaces from {}: {error}", path.display());
                 Self::default()
