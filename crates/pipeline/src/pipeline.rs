@@ -380,6 +380,12 @@ impl TranscodePipeline {
         {
             return Ok(encoder);
         }
+        if target.hardware_acceleration && !encodercraft_platform::has_hardware_encoder() {
+            log::warn!(
+                "Hardware acceleration requested for target '{}', but no hardware encoder bridge is active; falling back to pure-Rust CPU software encoder (ADR 0001)",
+                target.target_id
+            );
+        }
         let codec_kind = resolve_codec(target, codec_kind)?;
         create_video_encoder_with(codec_kind, dims.width, dims.height, fps, params)
     }
@@ -1959,17 +1965,6 @@ impl TranscodePipeline {
         let dims = input.dims();
         let fps = input.fps();
         let frame_ticks = u32::try_from(fps.den).map_err(|_| EncoderError::InvalidJobSpec("frame rate denominator is too large".into()))?;
-
-        if target.hardware_acceleration {
-            let caps = encodercraft_platform::detect_hardware();
-            log::info!(
-                "Hardware acceleration requested: {} (H.264={}, HEVC={}, ProRes={})",
-                caps.device_name,
-                caps.supports_h264,
-                caps.supports_hevc,
-                caps.supports_prores
-            );
-        }
 
         let lower_preset = target.preset_name.to_ascii_lowercase();
         let codec_kind = if is_mov && lower_preset.contains("prores") {

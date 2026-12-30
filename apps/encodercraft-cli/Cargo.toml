@@ -15,6 +15,7 @@ encodercraft-color = { workspace = true }
 encodercraft-geom = { workspace = true }
 encodercraft-demux = { workspace = true }
 encodercraft-pipeline = { workspace = true }
+encodercraft-platform = { workspace = true }
 encodercraft-presets = { workspace = true }
 encodercraft-watch = { workspace = true }
 encodercraft-engine = { workspace = true }

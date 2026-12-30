@@ -113,7 +113,7 @@ Progress toward full feature parity with Adobe Media Encoder—and universal mul
   - Built automated benchmarking & stress test harness (`xtask/src/bench.rs` via `cargo xtask bench`) profiling FPS and realtime multipliers across encoders, DSP, LUTs, and captions.
   - Verified 100% layer compliance and test suite (117 automated unit, fuzz, and integration tests passing under `cargo xtask ci`).
 - [x] **M9: Hardware Acceleration Bridge, Multichannel Stems & XMP Metadata (2026-11-02)**
-  - Implemented `crates/platform` under ADR 0001 (`docs/adr-0001-hardware-acceleration.md`) isolating hardware acceleration (VideoToolbox, NVENC, VA-API, AMF, Windows Media Foundation) with fail-safe pure-Rust software fallbacks.
+  - Scaffolded `crates/platform` quarantine layer under ADR 0001 (`docs/adr-0001-hardware-acceleration.md`); native VideoToolbox/NVENC/VA-API/AMF/Media Foundation encoder bridges are not yet active in shipped builds (pure-Rust CPU software encoding runs today, with external codec provider extensibility under ADR 0002).
   - Implemented Multichannel Audio Stem Export (`crates/pipeline/src/pipeline.rs`): supports discrete mono channel splitting (`_Stem_L.wav`, `_Stem_R.wav`) and stereo pair splitting (`_Stems_Ch1-2.wav`) with EBU Tech 3285 BWF headers.
   - Implemented Standardized Dublin Core / Adobe XMP Metadata generation (`crates/core/src/metadata.rs`): XML/RDF packet generation, MP4/MOV UUID box embedding (`be7acfcb-97a9-42e8-9c71-999491e3afac`), BWF `axml` chunk embedding, and sidecar `.xmp` file export.
   - Enhanced egui Export Settings Inspector: added hardware acceleration toggle, multichannel audio stems selector, and full XMP Dublin Core metadata editor with sidecar options.
@@ -234,7 +234,7 @@ Tracked under Milestone [M31 - UI Density, Spacing & Layout Parity](https://gith
 - [x] **M31.2: Reference Queue Toolbar, Footer & Aligned Grid (#133, #134, PR #152)** – Pinned AME-style single-row icon action toolbar on top; relocated Auto Shutdown, Renderer selector, and Overall Progress bar to the queue footer; implemented `QueueColumnWidths` for strict vertical column alignment.
 - [x] **M31.3: Preset Browser Tree Hierarchy & Search (#135, PR #153)** – Expandable tree hierarchy for System and User preset groups; full-width search bar; human-readable format and codec display names (`H.264 / AVC`, `Apple ProRes`, etc.).
 - [x] **M31.4: Media Browser Reference Directory Tree & Zoom (#136, PR #154)** – Left collapsible location sidebar (Favorites, Local Storage, Volumes); strict table column alignment (`MediaBrowserColumnWidths`); bottom status bar with item count and thumbnail zoom slider.
-- [x] **M31.5: Hardware Renderer Auto-Detection (#137, PR #155)** – Runtime hardware GPU/encoder discovery via platform crate (`available_renderers()`); interactive selector in queue footer with persistence.
+- [x] **M31.5: Hardware Renderer Auto-Detection (#137, PR #155)** – Platform renderer discovery hook (`available_renderers()`) and queue-footer selector with persistence. Currently reports `Pure-Rust Software (CPU)` honestly until native hardware encoder bridges land under ADR 0001 (#445).
 - [x] **M31.6: Visual Regression Metrics Harness (#138)** – Headless layout assertion tests verifying panel insets, row heights, and table column boundary alignments (`test_layout_metrics.rs`).
 - [x] **M31.7: Parity Honesty Audit & Calibration (#150)** – Calibrated `target-app-parity.md` with explicit verified/partial statuses, reference UI pixel measurements, and tracking links across Milestones 31–34.
 
