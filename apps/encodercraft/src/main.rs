@@ -138,7 +138,6 @@ fn main() -> Result<(), eframe::Error> {
     #[cfg(unix)]
     let ipc_unix = {
         let sock_file = encodercraft_dispatch::default_socket_path();
-        let _ = std::fs::remove_file(&sock_file);
         IpcServer::bind_unix(&sock_file, handler).ok()
     };
 

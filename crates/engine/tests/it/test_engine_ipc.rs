@@ -207,16 +207,20 @@ fn test_ipc_paused_policy_waits_for_an_explicit_start() {
 fn test_ipc_subscribe_streams_job_events_until_completion() {
     use std::io::{BufRead, BufReader, Write};
 
+    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
     let dir = tempfile::tempdir().unwrap();
     let queue = Arc::new(QueueManager::new_in_memory());
     let handler = Arc::new(EngineIpcHandler::new(queue, Arc::new(Mutex::new(PresetRegistry::default()))));
-    let mut server = encodercraft_ipc::IpcServer::bind_tcp("127.0.0.1:18998", handler).unwrap();
+    let mut server = encodercraft_ipc::IpcServer::bind_tcp_with_token("127.0.0.1:0", TEST_TOKEN, handler).unwrap();
+    let addr = server.local_addr().unwrap();
 
-    let stream = std::net::TcpStream::connect("127.0.0.1:18998").unwrap();
+    let stream = std::net::TcpStream::connect(addr).unwrap();
     stream.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
     let mut writer = stream.try_clone().unwrap();
     let mut reader = BufReader::new(stream);
-    writer.write_all(b"{\"id\":7,\"method\":\"queue.subscribe\",\"params\":{}}\n").unwrap();
+    let subscribe = format!("{{\"id\":7,\"token\":\"{TEST_TOKEN}\",\"method\":\"queue.subscribe\",\"params\":{{}}}}\n");
+    writer.write_all(subscribe.as_bytes()).unwrap();
 
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -224,8 +228,9 @@ fn test_ipc_subscribe_streams_job_events_until_completion() {
 
     let mut spec = wav_spec(dir.path(), "evt");
     spec.start_policy = StartPolicy::AutoStart;
-    let submit = format!("{{\"id\":8,\"method\":\"queue.submit\",\"params\":{}}}\n", serde_json::to_string(&spec).unwrap());
-    let mut other = std::net::TcpStream::connect("127.0.0.1:18998").unwrap();
+    let submit =
+        format!("{{\"id\":8,\"token\":\"{TEST_TOKEN}\",\"method\":\"queue.submit\",\"params\":{}}}\n", serde_json::to_string(&spec).unwrap());
+    let mut other = std::net::TcpStream::connect(addr).unwrap();
     other.write_all(submit.as_bytes()).unwrap();
 
     let mut saw_completed = false;

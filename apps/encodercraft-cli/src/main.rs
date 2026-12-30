@@ -1076,7 +1076,6 @@ fn cmd_daemon(args: &[String]) -> Result<(), EncoderError> {
     #[cfg(unix)]
     let _server_unix = {
         let sock_file = encodercraft_dispatch::default_socket_path();
-        let _ = std::fs::remove_file(&sock_file);
         IpcServer::bind_unix(&sock_file, handler.clone()).ok()
     };
 

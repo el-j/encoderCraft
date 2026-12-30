@@ -1,7 +1,7 @@
 //! JSON-RPC IPC server listening over Unix domain sockets and TCP streams.
 
 use std::io::{BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 #[cfg(unix)]
 use std::path::Path;
 #[cfg(unix)]
@@ -9,11 +9,45 @@ use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use encodercraft_core::EncoderError;
 use encodercraft_dispatch::{IpcRequest, IpcResponse};
+
+/// Maximum number of concurrent client connections accepted by an [`IpcServer`].
+pub const MAX_IPC_CONNECTIONS: usize = 32;
+
+/// Read/write timeout applied to accepted IPC client sockets.
+const CONNECTION_IO_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// RAII counter tracking active client connections; decrements when dropped.
+struct ConnectionSlot(Arc<AtomicUsize>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn try_acquire_slot(open: &Arc<AtomicUsize>) -> Option<ConnectionSlot> {
+    if open.fetch_add(1, Ordering::SeqCst) >= MAX_IPC_CONNECTIONS {
+        open.fetch_sub(1, Ordering::SeqCst);
+        None
+    } else {
+        Some(ConnectionSlot(Arc::clone(open)))
+    }
+}
+
+fn validate_loopback_bind_addr(addr: &str) -> Result<Vec<SocketAddr>, EncoderError> {
+    let addrs: Vec<SocketAddr> =
+        addr.to_socket_addrs().map_err(|e| EncoderError::Io(format!("failed to resolve TCP address '{addr}': {e}")))?.collect();
+    if addrs.is_empty() || addrs.iter().any(|sa| !sa.ip().is_loopback()) {
+        return Err(EncoderError::Io(format!("refusing to bind IPC TCP server on non-loopback address '{addr}'")));
+    }
+    Ok(addrs)
+}
 
 /// Trait implemented by command dispatchers and engine hosts to process incoming requests.
 pub trait IpcHandler: Send + Sync + 'static {
@@ -30,6 +64,7 @@ pub trait IpcHandler: Send + Sync + 'static {
 pub struct IpcServer {
     is_running: Arc<AtomicBool>,
     worker_thread: Option<JoinHandle<()>>,
+    local_addr: Option<SocketAddr>,
     #[cfg(unix)]
     socket_path: Option<PathBuf>,
     #[cfg(unix)]
@@ -37,27 +72,49 @@ pub struct IpcServer {
 }
 
 impl IpcServer {
-    /// Binds and starts an IPC server listening on a TCP address (e.g. "127.0.0.1:8998").
+    /// Binds and starts an authenticated loopback TCP IPC server using the per-user token.
     pub fn bind_tcp(addr: &str, handler: Arc<dyn IpcHandler>) -> Result<Self, EncoderError> {
-        let listener = TcpListener::bind(addr).map_err(|e| EncoderError::Io(format!("failed to bind TCP server on {addr}: {e}")))?;
+        let token = encodercraft_dispatch::load_or_create_ipc_token()?;
+        Self::bind_tcp_with_token(addr, &token, handler)
+    }
+
+    /// Binds and starts a loopback-only TCP IPC server requiring `token` on every request.
+    pub fn bind_tcp_with_token(addr: &str, token: &str, handler: Arc<dyn IpcHandler>) -> Result<Self, EncoderError> {
+        if !encodercraft_dispatch::valid_ipc_token(token) {
+            return Err(EncoderError::InvalidJobSpec("IPC TCP server requires a 64-character lowercase hexadecimal token".into()));
+        }
+        let addrs = validate_loopback_bind_addr(addr)?;
+        let listener = TcpListener::bind(addrs.as_slice()).map_err(|e| EncoderError::Io(format!("failed to bind TCP server on {addr}: {e}")))?;
+        let bound_addr = listener.local_addr().map_err(|e| EncoderError::Io(format!("failed to read local TCP address on {addr}: {e}")))?;
 
         listener.set_nonblocking(true).map_err(|e| EncoderError::Io(format!("failed to set nonblocking: {e}")))?;
 
         let is_running = Arc::new(AtomicBool::new(true));
         let running_flag = is_running.clone();
+        let expected_token = Arc::new(token.to_owned());
+        let open_connections = Arc::new(AtomicUsize::new(0));
 
         let handle = thread::spawn(move || {
             while running_flag.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => {
+                    Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
+                        let Some(slot) = try_acquire_slot(&open_connections) else {
+                            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                            let _ = write_response(&mut stream, &IpcResponse::error(0, "too many concurrent IPC connections"));
+                            continue;
+                        };
+                        let _ = stream.set_read_timeout(Some(CONNECTION_IO_TIMEOUT));
+                        let _ = stream.set_write_timeout(Some(CONNECTION_IO_TIMEOUT));
                         let h = handler.clone();
-                        thread::spawn(move || {
-                            let _ = handle_tcp_client(stream, h);
+                        let tok = expected_token.clone();
+                        let _ = thread::Builder::new().name("ipc-tcp-client".into()).spawn(move || {
+                            let _slot = slot;
+                            let _ = handle_tcp_client(stream, h, &tok);
                         });
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(std::time::Duration::from_millis(10));
+                        thread::sleep(Duration::from_millis(10));
                     }
                     Err(_) => break,
                 }
@@ -67,11 +124,17 @@ impl IpcServer {
         Ok(Self {
             is_running,
             worker_thread: Some(handle),
+            local_addr: Some(bound_addr),
             #[cfg(unix)]
             socket_path: None,
             #[cfg(unix)]
             socket_identity: None,
         })
+    }
+
+    /// Returns the bound TCP socket address when listening over TCP.
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.local_addr
     }
 
     /// Binds and starts an IPC server listening on a Unix domain socket.
@@ -133,26 +196,35 @@ impl IpcServer {
         let is_running = Arc::new(AtomicBool::new(true));
         let running_flag = is_running.clone();
         let sock_path = path.to_path_buf();
+        let open_connections = Arc::new(AtomicUsize::new(0));
 
         let handle = thread::spawn(move || {
             while running_flag.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => {
+                    Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
+                        let Some(slot) = try_acquire_slot(&open_connections) else {
+                            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                            let _ = write_response(&mut stream, &IpcResponse::error(0, "too many concurrent IPC connections"));
+                            continue;
+                        };
+                        let _ = stream.set_read_timeout(Some(CONNECTION_IO_TIMEOUT));
+                        let _ = stream.set_write_timeout(Some(CONNECTION_IO_TIMEOUT));
                         let h = handler.clone();
-                        thread::spawn(move || {
+                        let _ = thread::Builder::new().name("ipc-unix-client".into()).spawn(move || {
+                            let _slot = slot;
                             let _ = handle_unix_client(stream, h);
                         });
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(std::time::Duration::from_millis(10));
+                        thread::sleep(Duration::from_millis(10));
                     }
                     Err(_) => break,
                 }
             }
         });
 
-        Ok(Self { is_running, worker_thread: Some(handle), socket_path: Some(sock_path), socket_identity: Some(socket_identity) })
+        Ok(Self { is_running, worker_thread: Some(handle), local_addr: None, socket_path: Some(sock_path), socket_identity: Some(socket_identity) })
     }
 
     /// Returns whether the server is currently running.
@@ -186,15 +258,15 @@ impl Drop for IpcServer {
     }
 }
 
-fn handle_tcp_client(stream: TcpStream, handler: Arc<dyn IpcHandler>) -> Result<(), EncoderError> {
+fn handle_tcp_client(stream: TcpStream, handler: Arc<dyn IpcHandler>, expected_token: &str) -> Result<(), EncoderError> {
     let reader = stream.try_clone().map_err(|e| EncoderError::Io(e.to_string()))?;
-    serve_client(reader, stream, handler.as_ref())
+    serve_client_with_limit(reader, stream, handler.as_ref(), MAX_IPC_LINE_BYTES, Some(expected_token))
 }
 
 #[cfg(unix)]
 fn handle_unix_client(stream: std::os::unix::net::UnixStream, handler: Arc<dyn IpcHandler>) -> Result<(), EncoderError> {
     let reader = stream.try_clone().map_err(|e| EncoderError::Io(e.to_string()))?;
-    serve_client(reader, stream, handler.as_ref())
+    serve_client_with_limit(reader, stream, handler.as_ref(), MAX_IPC_LINE_BYTES, None)
 }
 
 fn write_response(writer: &mut impl Write, resp: &IpcResponse) -> bool {
@@ -206,16 +278,12 @@ fn write_response(writer: &mut impl Write, resp: &IpcResponse) -> bool {
 /// Maximum accepted length of a single newline-delimited IPC request line (4 MiB).
 const MAX_IPC_LINE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Reads bounded JSON lines and answers each one until the peer disconnects.
-fn serve_client(reader: impl std::io::Read, writer: impl Write, handler: &dyn IpcHandler) -> Result<(), EncoderError> {
-    serve_client_with_limit(reader, writer, handler, MAX_IPC_LINE_BYTES)
-}
-
 fn serve_client_with_limit(
     reader: impl std::io::Read,
     mut writer: impl Write,
     handler: &dyn IpcHandler,
     max_bytes: usize,
+    expected_token: Option<&str>,
 ) -> Result<(), EncoderError> {
     let mut reader = BufReader::new(reader);
 
@@ -234,6 +302,13 @@ fn serve_client_with_limit(
                 }
                 match serde_json::from_str::<IpcRequest>(line) {
                     Ok(req) => {
+                        if let Some(expected) = expected_token {
+                            let authed = req.token.as_deref().is_some_and(|presented| encodercraft_dispatch::ipc_tokens_equal(expected, presented));
+                            if !authed {
+                                let _ = write_response(&mut writer, &IpcResponse::error(req.id, "unauthorized: invalid or missing IPC token"));
+                                break;
+                            }
+                        }
                         let mut alive = true;
                         if !handler.stream(&req, &mut |resp| {
                             alive = write_response(&mut writer, &resp);
@@ -277,7 +352,7 @@ mod bounded_tests {
     fn oversized_request_line_returns_error_without_unbounded_allocation() {
         let oversized = format!("{{\"id\":1,\"method\":\"ping\",\"params\":{{\"pad\":\"{}\"}}}}\n", "x".repeat(256));
         let mut out = Vec::new();
-        serve_client_with_limit(oversized.as_bytes(), &mut out, &PingHandler, 128).unwrap();
+        serve_client_with_limit(oversized.as_bytes(), &mut out, &PingHandler, 128, None).unwrap();
         let reply: IpcResponse = serde_json::from_slice(&out).unwrap();
         assert!(reply.error.as_deref().is_some_and(|msg| msg.contains("maximum line length")));
     }
