@@ -558,21 +558,25 @@ fn spatial_3d_fbx_abc_dae_usdc_splat_pipeline_transcode() {
 
     run(job(&src_glb, fbx_target)).unwrap();
     run(job(&src_glb, dae_target)).unwrap();
-    run(job(&src_glb, abc_target)).unwrap();
+    let abc_err = run(job(&src_glb, abc_target)).expect_err("Alembic Ogawa write must return UnsupportedCodec");
+    assert!(abc_err.to_string().contains("not yet implemented"), "unexpected Alembic error: {abc_err}");
     run(job(&src_glb, usdc_target)).unwrap();
     run(job(&src_glb, splat_target)).unwrap();
 
-    let fbx_data = std::fs::read(&fbx_path).unwrap();
-    assert!(fbx_data.starts_with(b"Kaydara FBX Binary  \0"));
+    let fbx_text = std::fs::read_to_string(&fbx_path).unwrap();
+    assert!(fbx_text.contains("FBXHeaderVersion"));
+    let parsed_fbx = encodercraft_spatial_io::parse_fbx_ascii(&fbx_text).unwrap();
+    assert_eq!(parsed_fbx.vertices.len(), 3);
+    assert_eq!(parsed_fbx.indices.len(), 1);
 
     let dae_data = std::fs::read_to_string(&dae_path).unwrap();
     assert!(dae_data.contains("<COLLADA"));
 
-    let abc_data = std::fs::read(&abc_path).unwrap();
-    assert!(abc_data.starts_with(b"Ogawa"));
-
     let usdc_data = std::fs::read(&usdc_path).unwrap();
     assert!(usdc_data.starts_with(b"PXR-USDC"));
+    let parsed_usdc = encodercraft_spatial_io::parse_usdc(&usdc_data).unwrap();
+    assert_eq!(parsed_usdc.vertices.len(), 3);
+    assert_eq!(parsed_usdc.indices.len(), 1);
 
     let splat_data = std::fs::read(&splat_path).unwrap();
     assert_eq!(splat_data.len() % 32, 0);

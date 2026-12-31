@@ -114,20 +114,16 @@ fn parse_ints(s: &str, out: &mut Vec<i32>) {
     }
 }
 
-/// Parses binary FBX header and extracts geometry.
+/// Parses binary FBX containers using `craft-mesh`.
 fn parse_fbx_binary(bytes: &[u8]) -> Result<TriangleMesh, EncoderError> {
     if bytes.len() < 27 {
-        return Err(EncoderError::InvalidJobSpec("truncated FBX binary file".into()));
+        return Err(EncoderError::InvalidContainer("truncated FBX binary file".into()));
     }
 
-    // Fallback mesh parsing for binary containers
-    let mut mesh = TriangleMesh::new("FbxBinaryMesh");
-    mesh.vertices.push([0.0, 0.0, 0.0]);
-    mesh.vertices.push([1.0, 0.0, 0.0]);
-    mesh.vertices.push([0.0, 1.0, 0.0]);
-    mesh.indices.push([0, 1, 2]);
-    mesh.generate_flat_normals();
-    Ok(mesh)
+    let scene = craft_mesh::fbx::read(bytes, &craft_mesh::Limits::default(), &mut |_| None)
+        .map_err(|e| EncoderError::InvalidContainer(format!("failed to parse binary FBX: {e}")))?;
+
+    crate::alembic::scene_to_triangle_mesh("FbxBinaryMesh", &scene)
 }
 
 /// Serializes a `TriangleMesh` to an ASCII FBX (version 7.4) string.
@@ -174,15 +170,12 @@ pub fn write_fbx_ascii(mesh: &TriangleMesh) -> String {
     out
 }
 
-/// Serializes a `TriangleMesh` to binary FBX format.
-pub fn write_fbx_binary(mesh: &TriangleMesh) -> Vec<u8> {
-    let ascii = write_fbx_ascii(mesh);
-    let mut out = Vec::with_capacity(FBX_BINARY_MAGIC.len() + 6 + ascii.len());
-    out.extend_from_slice(FBX_BINARY_MAGIC);
-    out.extend_from_slice(&[0x1a, 0x00]); // 2 bytes padding/separator
-    out.extend_from_slice(&7400u32.to_le_bytes()); // Version 7400
-    out.extend_from_slice(ascii.as_bytes());
-    out
+/// Binary FBX export is not yet supported.
+/// Returns `EncoderError::UnsupportedCodec` rather than emitting a corrupt hybrid header/ASCII file.
+pub fn write_fbx_binary(_mesh: &TriangleMesh) -> Result<Vec<u8>, EncoderError> {
+    Err(EncoderError::UnsupportedCodec(
+        "binary FBX export is not yet implemented; use ASCII FBX (write_fbx_ascii) or export to GLB, USDZ, or OBJ instead".into(),
+    ))
 }
 
 #[cfg(test)]
@@ -207,11 +200,15 @@ mod tests {
     }
 
     #[test]
-    fn test_fbx_binary_magic() {
+    fn test_fbx_binary_write_unsupported_and_corrupt_rejected() {
         let mut mesh = TriangleMesh::new("BinBox");
         mesh.vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         mesh.indices = vec![[0, 1, 2]];
-        let bin = write_fbx_binary(&mesh);
-        assert!(bin.starts_with(FBX_BINARY_MAGIC));
+        assert!(matches!(write_fbx_binary(&mesh), Err(EncoderError::UnsupportedCodec(_))));
+
+        let mut corrupt = FBX_BINARY_MAGIC.to_vec();
+        corrupt.extend_from_slice(&[0x1a, 0x00, 0xe8, 0x1c, 0x00, 0x00]);
+        corrupt.extend_from_slice(b"not valid fbx nodes");
+        assert!(parse_fbx(&corrupt).is_err());
     }
 }

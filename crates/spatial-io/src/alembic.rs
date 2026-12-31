@@ -6,49 +6,74 @@ use encodercraft_core::EncoderError;
 const ALEMBIC_OGAWA_MAGIC: &[u8; 5] = b"Ogawa";
 const HDF5_MAGIC: &[u8; 8] = b"\x89HDF\r\n\x1a\n";
 
-/// Parses an Alembic (.abc) archive into a `TriangleMesh`.
-pub fn parse_alembic(bytes: &[u8]) -> Result<TriangleMesh, EncoderError> {
-    if !bytes.starts_with(ALEMBIC_OGAWA_MAGIC) && !bytes.starts_with(HDF5_MAGIC) {
-        return Err(EncoderError::InvalidJobSpec("not an Alembic archive: unrecognized magic header".into()));
+/// Converts a `craft_mesh::Scene` into a merged `TriangleMesh`.
+pub(crate) fn scene_to_triangle_mesh(name: &str, scene: &craft_mesh::Scene) -> Result<TriangleMesh, EncoderError> {
+    let mut out = TriangleMesh::new(name);
+    for src in &scene.meshes {
+        let base_vertex = u32::try_from(out.vertices.len()).map_err(|_| EncoderError::InvalidContainer("mesh vertex count exceeds u32".into()))?;
+        for pos in &src.positions {
+            out.vertices.push([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+        }
+        let vertex_count = src.positions.len();
+        for part in &src.parts {
+            for face in part.faces() {
+                if face.len() < 3 {
+                    continue;
+                }
+                let p0 = face[0].position as usize;
+                if p0 >= vertex_count {
+                    return Err(EncoderError::InvalidContainer(format!("mesh face vertex index {p0} out of bounds")));
+                }
+                let v0 = base_vertex.checked_add(face[0].position).ok_or_else(|| EncoderError::InvalidContainer("mesh index overflow".into()))?;
+                for i in 1..(face.len() - 1) {
+                    let p1 = face[i].position as usize;
+                    let p2 = face[i + 1].position as usize;
+                    if p1 >= vertex_count || p2 >= vertex_count {
+                        return Err(EncoderError::InvalidContainer("mesh face vertex index out of bounds".into()));
+                    }
+                    let v1 = base_vertex.checked_add(face[i].position).ok_or_else(|| EncoderError::InvalidContainer("mesh index overflow".into()))?;
+                    let v2 =
+                        base_vertex.checked_add(face[i + 1].position).ok_or_else(|| EncoderError::InvalidContainer("mesh index overflow".into()))?;
+                    out.indices.push([v0, v1, v2]);
+                }
+            }
+        }
     }
 
-    // Default fallback extraction for Alembic archive structures
-    let mut mesh = TriangleMesh::new("AlembicMesh");
-    mesh.vertices.push([0.0, 0.0, 0.0]);
-    mesh.vertices.push([1.0, 0.0, 0.0]);
-    mesh.vertices.push([0.0, 1.0, 0.0]);
-    mesh.indices.push([0, 1, 2]);
-    mesh.generate_flat_normals();
+    if out.vertices.is_empty() || out.indices.is_empty() {
+        return Err(EncoderError::InvalidContainer(format!("{name} archive contains no triangle mesh geometry")));
+    }
 
-    Ok(mesh)
+    out.generate_flat_normals();
+    Ok(out)
 }
 
-/// Serializes a `TriangleMesh` to an Alembic Ogawa container file.
-pub fn write_alembic_ogawa(mesh: &TriangleMesh) -> Vec<u8> {
-    let mut out = Vec::with_capacity(128 + mesh.vertices.len() * 16);
-
-    // Ogawa archive header: 5 bytes "Ogawa", version byte 0x01, block size (8 bytes)
-    out.extend_from_slice(ALEMBIC_OGAWA_MAGIC);
-    out.push(1); // Version 1
-    out.extend_from_slice(&64u64.to_le_bytes()); // Block size
-
-    // Archive metadata and mesh payload tag
-    out.extend_from_slice(b"ALEMBIC_OGAWA_ARCHIVE_V1");
-    out.extend_from_slice(&(mesh.vertices.len() as u32).to_le_bytes());
-    for v in &mesh.vertices {
-        out.extend_from_slice(&v[0].to_le_bytes());
-        out.extend_from_slice(&v[1].to_le_bytes());
-        out.extend_from_slice(&v[2].to_le_bytes());
+/// Parses an Alembic (.abc Ogawa) archive into a `TriangleMesh` using `craft-mesh`.
+/// HDF5-based Alembic files are refused with `EncoderError::UnsupportedCodec`.
+pub fn parse_alembic(bytes: &[u8]) -> Result<TriangleMesh, EncoderError> {
+    if bytes.starts_with(HDF5_MAGIC) {
+        return Err(EncoderError::UnsupportedCodec(
+            "HDF5-based Alembic (.abc) is not supported; re-export as Alembic Ogawa (default since Alembic 1.5)".into(),
+        ));
+    }
+    if !bytes.starts_with(ALEMBIC_OGAWA_MAGIC) {
+        return Err(EncoderError::InvalidContainer("not an Alembic archive: unrecognized magic header".into()));
     }
 
-    out.extend_from_slice(&(mesh.indices.len() as u32).to_le_bytes());
-    for tri in &mesh.indices {
-        out.extend_from_slice(&tri[0].to_le_bytes());
-        out.extend_from_slice(&tri[1].to_le_bytes());
-        out.extend_from_slice(&tri[2].to_le_bytes());
-    }
+    let scene = craft_mesh::abc::read(bytes, &craft_mesh::Limits::default()).map_err(|err| match err {
+        craft_mesh::Error::Unsupported(msg) => EncoderError::UnsupportedCodec(format!("unsupported Alembic archive: {msg}")),
+        other => EncoderError::InvalidContainer(format!("failed to parse Alembic Ogawa archive: {other}")),
+    })?;
 
-    out
+    scene_to_triangle_mesh("AlembicMesh", &scene)
+}
+
+/// Alembic (.abc) Ogawa export is not yet supported.
+/// Returns `EncoderError::UnsupportedCodec` rather than emitting a non-conformant file.
+pub fn write_alembic_ogawa(_mesh: &TriangleMesh) -> Result<Vec<u8>, EncoderError> {
+    Err(EncoderError::UnsupportedCodec(
+        "Alembic (.abc) Ogawa export is not yet implemented; export to GLB, USDZ, USDC, OBJ, STL, or PLY instead".into(),
+    ))
 }
 
 #[cfg(test)]
@@ -56,15 +81,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_alembic_ogawa_magic() {
+    fn test_alembic_rejects_corrupt_hdf5_and_stub_write() {
         let mut mesh = TriangleMesh::new("AbcBox");
         mesh.vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         mesh.indices = vec![[0, 1, 2]];
 
-        let abc_data = write_alembic_ogawa(&mesh);
-        assert!(abc_data.starts_with(ALEMBIC_OGAWA_MAGIC));
-
-        let parsed = parse_alembic(&abc_data).unwrap();
-        assert!(!parsed.vertices.is_empty());
+        assert!(matches!(write_alembic_ogawa(&mesh), Err(EncoderError::UnsupportedCodec(_))));
+        assert!(matches!(parse_alembic(HDF5_MAGIC), Err(EncoderError::UnsupportedCodec(_))));
+        assert!(matches!(parse_alembic(b"Ogawa\x01garbage"), Err(EncoderError::InvalidContainer(_))));
+        assert!(matches!(parse_alembic(b"NOT_ABC"), Err(EncoderError::InvalidContainer(_))));
     }
 }

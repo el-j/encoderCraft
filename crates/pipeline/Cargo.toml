@@ -27,6 +27,8 @@ craft-usd = { workspace = true }
 craft-zip = { workspace = true }
 craft-docx = { workspace = true }
 craft-wordmodel = { workspace = true }
+craft-idml = { workspace = true }
+craft-aep = { workspace = true }
 hayro = { workspace = true }
 lopdf = { workspace = true }
 image = { workspace = true }

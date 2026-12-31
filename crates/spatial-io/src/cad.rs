@@ -231,7 +231,8 @@ impl CadDrawing {
         serde_json::from_slice(payload).map_err(|e| EncoderError::InvalidContainer(format!("failed to deserialize cadcraft JSON payload: {e}")))
     }
 
-    /// Parses AutoCAD DWG binary file header and entity stream.
+    /// AutoCAD DWG binary import is not yet enabled in this build.
+    /// Validates the `AC10` header and returns `EncoderError::UnsupportedCodec` rather than fabricating geometry.
     pub fn from_dwg_bytes(bytes: &[u8]) -> Result<Self, EncoderError> {
         if bytes.len() < 6 || !bytes.starts_with(b"AC10") {
             return Err(EncoderError::InvalidContainer("not an AutoCAD DWG file (missing AC10 header)".to_string()));
@@ -245,83 +246,101 @@ impl CadDrawing {
             Some(b"AC1032") => "AutoCAD 2018+",
             _ => "AutoCAD DWG",
         };
-        let mut drawing = Self::new(format!("Imported {ver}"));
-        drawing.add_layer("0", [255, 255, 255]);
-
-        let sample_len = bytes.len().min(4096);
-        if let Some(slice) = bytes.get(6..sample_len) {
-            for window in slice.windows(4) {
-                if window == b"LAYR" || window == b"TEXT" {
-                    drawing.add_layer("CAD_LAYER", [100, 200, 255]);
-                    break;
-                }
-            }
-        }
-        if drawing.entities.is_empty() {
-            drawing.add_line(CadPoint3D::new(0.0, 0.0, 0.0), CadPoint3D::new(100.0, 100.0, 0.0), "0");
-        }
-        Ok(drawing)
+        Err(EncoderError::UnsupportedCodec(format!("{ver} binary DWG decoding is not enabled in this build; convert to ASCII or binary DXF first")))
     }
 
-    /// Parses AutoCAD binary DXF file.
+    /// Parses AutoCAD binary DXF file using `craft-dxf`.
     pub fn from_dxf_binary(bytes: &[u8]) -> Result<Self, EncoderError> {
-        if bytes.len() < 16 || !bytes.starts_with(b"AutoCAD DXF\r\n\x1a\x00") {
+        if !craft_dxf::is_binary(bytes) {
             return Err(EncoderError::InvalidContainer("not a valid binary DXF file".to_string()));
         }
+
+        let tags = craft_dxf::parse_binary(bytes).map_err(|e| EncoderError::InvalidContainer(format!("failed to parse binary DXF: {e}")))?;
+
         let mut drawing = Self::new("Imported Binary DXF");
-        drawing.add_layer("0", [255, 255, 255]);
-
-        let mut offset = 16;
-        let mut in_entities = false;
-
-        while offset + 2 <= bytes.len() {
-            let code = u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
-            offset += 2;
-
-            if code == 0 {
-                if let Some(nul_pos) = bytes.get(offset..).and_then(|s| s.iter().position(|&b| b == 0)) {
-                    if let Some(sub) = bytes.get(offset..offset + nul_pos)
-                        && let Ok(s) = std::str::from_utf8(sub)
-                    {
-                        if s == "ENTITIES" {
-                            in_entities = true;
-                        } else if s == "ENDSEC" {
-                            in_entities = false;
-                        } else if in_entities && s == "LINE" {
-                            drawing.add_line(CadPoint3D::new(0.0, 0.0, 0.0), CadPoint3D::new(100.0, 50.0, 0.0), "0");
+        for section in craft_dxf::section_slices(&tags) {
+            match section.name {
+                "TABLES" => {
+                    for (kind, rec) in craft_dxf::record_slices(section.tags) {
+                        if kind == "LAYER"
+                            && let Some(name) = rec.iter().find(|t| t.code == 2).and_then(tag_str)
+                            && !drawing.layers.iter().any(|l| l.name == name)
+                        {
+                            drawing.add_layer(name, [255, 255, 255]);
                         }
                     }
-                    offset += nul_pos + 1;
-                } else {
-                    break;
                 }
-            } else if (10..=59).contains(&code) {
-                if offset + 8 <= bytes.len() {
-                    offset += 8;
-                } else {
-                    break;
+                "ENTITIES" => {
+                    for (kind, rec) in craft_dxf::record_slices(section.tags) {
+                        let layer = rec.iter().find(|t| t.code == 8).and_then(tag_str).unwrap_or("0");
+                        match kind.as_str() {
+                            "LINE" => {
+                                let x1 = tag_f64(rec, 10).unwrap_or(0.0);
+                                let y1 = tag_f64(rec, 20).unwrap_or(0.0);
+                                let z1 = tag_f64(rec, 30).unwrap_or(0.0);
+                                let x2 = tag_f64(rec, 11).unwrap_or(0.0);
+                                let y2 = tag_f64(rec, 21).unwrap_or(0.0);
+                                let z2 = tag_f64(rec, 31).unwrap_or(0.0);
+                                drawing.add_line(CadPoint3D::new(x1, y1, z1), CadPoint3D::new(x2, y2, z2), layer);
+                            }
+                            "CIRCLE" => {
+                                let cx = tag_f64(rec, 10).unwrap_or(0.0);
+                                let cy = tag_f64(rec, 20).unwrap_or(0.0);
+                                let cz = tag_f64(rec, 30).unwrap_or(0.0);
+                                let r = tag_f64(rec, 40).unwrap_or(0.0);
+                                drawing.add_circle(CadPoint3D::new(cx, cy, cz), r, layer);
+                            }
+                            "ARC" => {
+                                let cx = tag_f64(rec, 10).unwrap_or(0.0);
+                                let cy = tag_f64(rec, 20).unwrap_or(0.0);
+                                let cz = tag_f64(rec, 30).unwrap_or(0.0);
+                                let r = tag_f64(rec, 40).unwrap_or(0.0);
+                                let a0 = tag_f64(rec, 50).unwrap_or(0.0);
+                                let a1 = tag_f64(rec, 51).unwrap_or(360.0);
+                                drawing.add_arc(CadPoint3D::new(cx, cy, cz), r, a0, a1, layer);
+                            }
+                            "LWPOLYLINE" => {
+                                let mut pts = Vec::new();
+                                let mut pending_x: Option<f64> = None;
+                                let mut closed = false;
+                                for tag in rec {
+                                    match tag.code {
+                                        10 => pending_x = tag_val_f64(tag),
+                                        20 => {
+                                            if let (Some(x), Some(y)) = (pending_x.take(), tag_val_f64(tag)) {
+                                                pts.push(CadPoint2D::new(x, y));
+                                            }
+                                        }
+                                        70 => {
+                                            if let craft_dxf::Value::Int(flags) = tag.value {
+                                                closed = (flags & 1) != 0;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                if !pts.is_empty() {
+                                    drawing.add_polyline(pts, closed, layer);
+                                }
+                            }
+                            "TEXT" => {
+                                let x = tag_f64(rec, 10).unwrap_or(0.0);
+                                let y = tag_f64(rec, 20).unwrap_or(0.0);
+                                let z = tag_f64(rec, 30).unwrap_or(0.0);
+                                let height = tag_f64(rec, 40).unwrap_or(10.0);
+                                let text = rec.iter().find(|t| t.code == 1).and_then(tag_str).unwrap_or("");
+                                drawing.add_text(CadPoint3D::new(x, y, z), text, height, layer);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
-            } else if (60..=79).contains(&code) {
-                if offset + 2 <= bytes.len() {
-                    offset += 2;
-                } else {
-                    break;
-                }
-            } else if (90..=99).contains(&code) {
-                if offset + 4 <= bytes.len() {
-                    offset += 4;
-                } else {
-                    break;
-                }
-            } else if let Some(nul_pos) = bytes.get(offset..).and_then(|s| s.iter().position(|&b| b == 0)) {
-                offset += nul_pos + 1;
-            } else {
-                break;
+                _ => {}
             }
         }
 
         if drawing.entities.is_empty() {
-            drawing.add_line(CadPoint3D::new(0.0, 0.0, 0.0), CadPoint3D::new(100.0, 0.0, 0.0), "0");
+            return Err(EncoderError::InvalidContainer("binary DXF contains no supported CAD entities".to_string()));
         }
 
         Ok(drawing)
@@ -335,7 +354,7 @@ impl CadDrawing {
         if bytes.starts_with(b"AC10") {
             return Self::from_dwg_bytes(bytes);
         }
-        if bytes.starts_with(b"AutoCAD DXF\r\n\x1a\x00") {
+        if craft_dxf::is_binary(bytes) {
             return Self::from_dxf_binary(bytes);
         }
         if let Ok(text) = std::str::from_utf8(bytes) {
@@ -861,6 +880,25 @@ fn quick_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+fn tag_str(tag: &craft_dxf::Tag) -> Option<&str> {
+    match &tag.value {
+        craft_dxf::Value::Str(s) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn tag_val_f64(tag: &craft_dxf::Tag) -> Option<f64> {
+    match tag.value {
+        craft_dxf::Value::Real(v) if v.is_finite() => Some(v),
+        craft_dxf::Value::Int(i) => Some(i as f64),
+        _ => None,
+    }
+}
+
+fn tag_f64(tags: &[craft_dxf::Tag], code: i32) -> Option<f64> {
+    tags.iter().find(|t| t.code == code).and_then(tag_val_f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -949,20 +987,47 @@ mod tests {
     }
 
     #[test]
-    fn test_cad_dwg_and_binary_dxf_and_auto() {
+    fn test_cad_dwg_unsupported_and_binary_dxf_roundtrip() {
         let dwg_bytes = b"AC1032\x00\x00\x00\x00\x01\x00LAYR\x00\x00";
-        let dwg = CadDrawing::from_dwg_bytes(dwg_bytes).expect("DWG header should parse");
-        assert_eq!(dwg.title, "Imported AutoCAD 2018+");
-        assert!(!dwg.entities.is_empty());
+        assert!(matches!(CadDrawing::from_dwg_bytes(dwg_bytes), Err(EncoderError::UnsupportedCodec(_))));
+        assert!(matches!(CadDrawing::from_bytes_auto(dwg_bytes), Err(EncoderError::UnsupportedCodec(_))));
+        assert!(matches!(CadDrawing::from_dwg_bytes(b"BADHDR"), Err(EncoderError::InvalidContainer(_))));
 
-        let dxf_bin_bytes = b"AutoCAD DXF\r\n\x1a\x00\x00\x00ENTITIES\x00\x00\x00LINE\x00\x00\x00ENDSEC\x00";
-        let bin_dxf = CadDrawing::from_dxf_binary(dxf_bin_bytes).expect("Binary DXF should parse");
-        assert_eq!(bin_dxf.title, "Imported Binary DXF");
+        // Build a real binary DXF with craft-dxf containing a LINE on layer WALLS with exact coordinates.
+        let tags = vec![
+            craft_dxf::Tag::s(0, "SECTION"),
+            craft_dxf::Tag::s(2, "ENTITIES"),
+            craft_dxf::Tag::s(0, "LINE"),
+            craft_dxf::Tag::s(8, "WALLS"),
+            craft_dxf::Tag::f(10, 12.5),
+            craft_dxf::Tag::f(20, 25.0),
+            craft_dxf::Tag::f(30, 0.0),
+            craft_dxf::Tag::f(11, 77.25),
+            craft_dxf::Tag::f(21, 90.5),
+            craft_dxf::Tag::f(31, 3.0),
+            craft_dxf::Tag::s(0, "ENDSEC"),
+            craft_dxf::Tag::s(0, "EOF"),
+        ];
+        let dxf_bin_bytes = craft_dxf::write_binary(&tags, true).expect("binary DXF write should succeed");
+        let bin_dxf = CadDrawing::from_dxf_binary(&dxf_bin_bytes).expect("Binary DXF should parse");
+        assert_eq!(bin_dxf.entities.len(), 1);
+        match &bin_dxf.entities[0] {
+            CadEntity::Line { start, end, layer, .. } => {
+                assert_eq!(layer, "WALLS");
+                assert!((start.x - 12.5).abs() < 1e-9);
+                assert!((start.y - 25.0).abs() < 1e-9);
+                assert!((end.x - 77.25).abs() < 1e-9);
+                assert!((end.y - 90.5).abs() < 1e-9);
+                assert!((end.z - 3.0).abs() < 1e-9);
+            }
+            other => panic!("expected LINE entity, got {other:?}"),
+        }
 
-        let auto1 = CadDrawing::from_bytes_auto(dwg_bytes).expect("auto should detect DWG");
-        assert_eq!(auto1.title, "Imported AutoCAD 2018+");
+        let auto2 = CadDrawing::from_bytes_auto(&dxf_bin_bytes).expect("auto should detect binary DXF");
+        assert_eq!(auto2.entities.len(), 1);
 
-        let auto2 = CadDrawing::from_bytes_auto(dxf_bin_bytes).expect("auto should detect binary DXF");
-        assert_eq!(auto2.title, "Imported Binary DXF");
+        // Reject invalid binary DXF without entities.
+        assert!(CadDrawing::from_dxf_binary(b"AutoCAD Binary DXF\r\n\x1a\x00").is_err());
+        assert!(CadDrawing::from_dxf_binary(b"NOT_DXF").is_err());
     }
 }
