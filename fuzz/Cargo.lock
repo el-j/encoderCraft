@@ -592,6 +592,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-color-transform"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
+dependencies = [
+ "craft-cms",
+ "craft-color",
+ "serde",
+]
+
+[[package]]
 name = "craft-control-protocol"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
@@ -1433,6 +1443,8 @@ dependencies = [
  "craft-atomic",
  "craft-audio",
  "craft-captions",
+ "craft-color",
+ "craft-color-transform",
  "craft-docx",
  "craft-idml",
  "craft-indd",
@@ -1454,7 +1466,6 @@ dependencies = [
  "encodercraft-source",
  "encodercraft-spatial-io",
  "encodercraft-video-codecs",
- "filmcraft-color",
  "hayro",
  "image",
  "log",
@@ -4907,7 +4918,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

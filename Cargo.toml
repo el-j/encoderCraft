@@ -91,6 +91,8 @@ craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "3
 craft-video = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b", default-features = false, features = ["h264", "hevc", "prores", "dnx", "av1", "vp9", "vp8", "apv", "mpeg2", "mpeg4", "ffv1", "hap"] }
 craft-captions = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-cms = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
+craft-color = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
+craft-color-transform = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-gainmap = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-timeline = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b", features = ["xml", "otio"] }
 craft-aaf = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
