@@ -136,16 +136,15 @@ impl DocumentCanvas {
         serde_json::from_slice(payload).map_err(|e| EncoderError::InvalidContainer(format!("failed to deserialize designcraft JSON payload: {e}")))
     }
 
-    /// Adobe InDesign (.indd) binary import is not yet enabled in this build.
-    /// Validates the 16-byte signature and returns `EncoderError::UnsupportedCodec` rather than fabricating page items.
+    /// Converts an Adobe InDesign (.indd) binary document to IDML via `craft-indd` and parses it.
     pub fn from_indd_bytes(bytes: &[u8]) -> Result<Self, EncoderError> {
-        if bytes.len() < 16 || !bytes.starts_with(b"\x06\x06\xED\xF5\xD8\x1D\x46\xE5\xBD\x31\xEF\xE7\xFE\x74\xB7\x1D") {
+        if !craft_indd::is_indd(bytes) {
             return Err(EncoderError::InvalidContainer("not a valid Adobe InDesign .indd document".to_string()));
         }
 
-        Err(EncoderError::UnsupportedCodec(
-            "Adobe InDesign (.indd) binary decoding is not enabled in this build; export to IDML or PDF/X-4 first".to_string(),
-        ))
+        let conversion = craft_indd::convert(bytes, "document.indd")
+            .map_err(|e| EncoderError::InvalidContainer(format!("failed to decode Adobe InDesign .indd document: {e}")))?;
+        Self::from_idml_bytes(&conversion.idml)
     }
 
     /// Unpacks an InDesign Markup Language (.idml) package using `craft-idml`.
@@ -1441,11 +1440,11 @@ mod tests {
     }
 
     #[test]
-    fn test_indd_unsupported_and_idml_roundtrip() {
+    fn test_indd_rejects_corrupt_and_idml_roundtrip() {
         let mut indd_header = vec![0x06, 0x06, 0xED, 0xF5, 0xD8, 0x1D, 0x46, 0xE5, 0xBD, 0x31, 0xEF, 0xE7, 0xFE, 0x74, 0xB7, 0x1D];
         indd_header.extend_from_slice(b"ObjectStreams<spread page=\"1\"><story>Test Article</story></spread>");
 
-        assert!(matches!(DocumentCanvas::from_indd_bytes(&indd_header), Err(EncoderError::UnsupportedCodec(_))));
+        assert!(matches!(DocumentCanvas::from_indd_bytes(&indd_header), Err(EncoderError::InvalidContainer(_))));
         assert!(matches!(DocumentCanvas::from_indd_bytes(b"NOT_INDD"), Err(EncoderError::InvalidContainer(_))));
 
         let mut source = DocumentCanvas::new("Roundtrip");

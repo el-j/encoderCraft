@@ -28,6 +28,7 @@ craft-zip = { workspace = true }
 craft-docx = { workspace = true }
 craft-wordmodel = { workspace = true }
 craft-idml = { workspace = true }
+craft-indd = { workspace = true }
 craft-aep = { workspace = true }
 hayro = { workspace = true }
 lopdf = { workspace = true }

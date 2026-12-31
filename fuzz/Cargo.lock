@@ -788,6 +788,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-indd"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
+dependencies = [
+ "indd",
+]
+
+[[package]]
 name = "craft-ipc"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
@@ -1427,6 +1435,7 @@ dependencies = [
  "craft-captions",
  "craft-docx",
  "craft-idml",
+ "craft-indd",
  "craft-media",
  "craft-mesh",
  "craft-timeline",
@@ -2734,6 +2743,11 @@ dependencies = [
  "byteorder-lite",
  "quick-error",
 ]
+
+[[package]]
+name = "indd"
+version = "0.1.0"
+source = "git+https://github.com/storytold/indd-utils?rev=7f3060e5bce78d21ea70e0d5eacb96edce15dfbe#7f3060e5bce78d21ea70e0d5eacb96edce15dfbe"
 
 [[package]]
 name = "indexmap"
@@ -4893,7 +4907,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

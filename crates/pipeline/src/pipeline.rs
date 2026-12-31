@@ -3523,10 +3523,10 @@ mod tests {
         indd_bytes.extend_from_slice(b"ObjectStreams<spread><story>Spring Collection</story></spread>");
         std::fs::write(&indd_in, &indd_bytes).unwrap();
 
-        // Binary INDD import is honestly rejected until craft-indd/indd-utils is enabled.
+        // Corrupt/truncated INDD payloads are rejected honestly rather than fabricating placeholder pages.
         let indd_spec = CraftJobSpec {
             version: "1.0".into(),
-            job_id: "test-indd-unsupported".into(),
+            job_id: "test-indd-corrupt".into(),
             client_info: ClientInfo { app_name: "designcraft".into(), app_version: "1.0".into(), pid: 101, user_notes: None },
             priority: JobPriority::Normal,
             start_policy: StartPolicy::AutoStart,
@@ -3539,8 +3539,8 @@ mod tests {
                 ..Default::default()
             }],
         };
-        let indd_err = TranscodePipeline::new(indd_spec).execute().expect_err("INDD stub must be rejected");
-        assert!(indd_err.to_string().contains("not enabled"), "unexpected INDD error: {indd_err}");
+        let indd_err = TranscodePipeline::new(indd_spec).execute().expect_err("corrupt INDD payload must be rejected");
+        assert!(indd_err.to_string().contains("failed to decode Adobe InDesign"), "unexpected INDD error: {indd_err}");
 
         // Real IDML input -> DesignCraft, IDML, PDF/X-4.
         let idml_in = dir.path().join("brochure.idml");
