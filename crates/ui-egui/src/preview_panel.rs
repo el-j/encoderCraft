@@ -640,6 +640,14 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
             let aspect = size_px.0.max(1) as f32 / size_px.1.max(1) as f32;
             let canvas_height = (available.x / aspect.max(0.1)).clamp(120.0, 260.0);
             let (rect, response) = ui.allocate_exact_size(Vec2::new(available.x, canvas_height), egui::Sense::click_and_drag());
+            response.widget_info(|| {
+                let label = match state.mode {
+                    PreviewMode::Source => tl!("Source preview monitor"),
+                    PreviewMode::Output => tl!("Output preview monitor"),
+                    PreviewMode::SideBySideSplit => tl!("Side-by-side split preview monitor"),
+                };
+                egui::WidgetInfo::labeled(egui::Role::Image, true, label)
+            });
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 4.0, tokens.bg_panel_darker);
             painter.rect_stroke(rect, 4.0, Stroke::new(1.0, tokens.border_subtle), StrokeKind::Inside);
@@ -657,7 +665,7 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
             let inner = rect.shrink(4.0);
             let frame_rect = monitor_geom::view_rect(inner, size_px, state.zoom, state.pan);
             let clip = painter.with_clip_rect(inner);
-            clip.rect_filled(frame_rect, 2.0, Color32::BLACK);
+            clip.rect_filled(frame_rect, 2.0, tokens.canvas_bg);
 
             match state.mode {
                 PreviewMode::Source => {
@@ -760,7 +768,7 @@ fn paint_audio_waveform(
     tokens: &Tokens,
 ) {
     // Studio soundboard background
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(18, 20, 24));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_audio_bg);
 
     let mid_y = frame_rect.center().y;
     // Centerline
@@ -819,7 +827,7 @@ fn paint_document_preview(
     tokens: &Tokens,
 ) {
     // Backdrop
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(26, 28, 32));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_doc_bg);
 
     // Synchronize page with transport
     if doc.total_pages > 0 {
@@ -848,10 +856,10 @@ fn paint_document_preview(
         let paper_rect = Rect::from_center_size(frame_rect.center() - Vec2::new(0.0, 6.0), Vec2::new(paper_w, paper_h));
 
         let shadow_rect = paper_rect.translate(Vec2::new(2.0, 3.0));
-        painter.rect_filled(shadow_rect, 2.0, Color32::from_black_alpha(80));
+        painter.rect_filled(shadow_rect, 2.0, tokens.canvas_shadow);
 
         painter.image(tex.id(), paper_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-        painter.rect_stroke(paper_rect, 1.0, Stroke::new(1.0, Color32::from_rgb(100, 105, 115)), StrokeKind::Outside);
+        painter.rect_stroke(paper_rect, 1.0, Stroke::new(1.0, tokens.canvas_paper_border), StrokeKind::Outside);
 
         painter.text(
             Pos2::new(paper_rect.center().x, frame_rect.bottom() - 12.0),
@@ -873,11 +881,11 @@ fn paint_document_preview(
 
     // Drop shadow
     let shadow_rect = paper_rect.translate(Vec2::new(2.0, 3.0));
-    painter.rect_filled(shadow_rect, 2.0, Color32::from_black_alpha(80));
+    painter.rect_filled(shadow_rect, 2.0, tokens.canvas_shadow);
 
     // Paper background
-    painter.rect_filled(paper_rect, 2.0, Color32::from_rgb(248, 248, 250));
-    painter.rect_stroke(paper_rect, 2.0, Stroke::new(1.0, Color32::from_rgb(190, 192, 198)), StrokeKind::Outside);
+    painter.rect_filled(paper_rect, 2.0, tokens.canvas_paper);
+    painter.rect_stroke(paper_rect, 2.0, Stroke::new(1.0, tokens.canvas_paper_border), StrokeKind::Outside);
 
     // Document header bar
     let header_y = paper_rect.top() + 16.0;
@@ -886,11 +894,11 @@ fn paint_document_preview(
         egui::Align2::LEFT_TOP,
         &doc.title,
         egui::FontId::proportional(12.0),
-        Color32::from_rgb(20, 22, 28),
+        tokens.canvas_paper_text,
     );
     painter.line_segment(
         [Pos2::new(paper_rect.left() + 14.0, header_y + 18.0), Pos2::new(paper_rect.right() - 14.0, header_y + 18.0)],
-        Stroke::new(1.0, Color32::from_rgb(215, 218, 224)),
+        Stroke::new(1.0, tokens.canvas_paper_border),
     );
 
     // Page text lines
@@ -909,7 +917,7 @@ fn paint_document_preview(
                 egui::Align2::LEFT_TOP,
                 truncated,
                 egui::FontId::proportional(10.5),
-                Color32::from_rgb(45, 48, 55),
+                tokens.canvas_paper_text,
             );
             y += line_height;
             if y > paper_rect.bottom() - 25.0 {
@@ -924,12 +932,12 @@ fn paint_document_preview(
         egui::Align2::CENTER_CENTER,
         crate::i18n::fill("Page {current} of {total}", &[("current", &(doc.current_page + 1).to_string()), ("total", &doc.total_pages.to_string())]),
         egui::FontId::proportional(10.0),
-        Color32::from_rgb(110, 115, 125),
+        tokens.canvas_paper_text_dim,
     );
 }
 
 fn paint_vector_preview(ctx: &egui::Context, painter: &egui::Painter, frame_rect: Rect, vec_prev: &mut VectorPreview, tokens: &Tokens) {
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(24, 25, 28));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_vector_bg);
 
     if vec_prev.texture.is_none()
         && let Some((w, h, rgba)) = vec_prev.vector_pixels.take()
@@ -980,7 +988,7 @@ fn paint_3d_viewport(painter: &egui::Painter, frame_rect: Rect, response: &egui:
     }
 
     // Viewport background
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(18, 19, 22));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_3d_bg);
 
     let center_x = (spatial.aabb.0[0] + spatial.aabb.1[0]) * 0.5;
     let center_y = (spatial.aabb.0[1] + spatial.aabb.1[1]) * 0.5;
@@ -1011,10 +1019,10 @@ fn paint_3d_viewport(painter: &egui::Painter, frame_rect: Rect, response: &egui:
             Some(Pos2::new(screen_center.x + x1 * inv_z * fov, screen_center.y - y2 * inv_z * fov))
         };
         if let (Some(p1), Some(p2)) = (project_pt(coord, -grid_size), project_pt(coord, grid_size)) {
-            painter.line_segment([p1, p2], Stroke::new(1.0, Color32::from_rgb(35, 38, 44)));
+            painter.line_segment([p1, p2], Stroke::new(1.0, tokens.canvas_grid));
         }
         if let (Some(p1), Some(p2)) = (project_pt(-grid_size, coord), project_pt(grid_size, coord)) {
-            painter.line_segment([p1, p2], Stroke::new(1.0, Color32::from_rgb(35, 38, 44)));
+            painter.line_segment([p1, p2], Stroke::new(1.0, tokens.canvas_grid));
         }
     }
 
@@ -1133,7 +1141,7 @@ fn paint_output(painter: &egui::Painter, frame_rect: Rect, state: &PreviewState,
 }
 
 fn paint_overlays(painter: &egui::Painter, frame: Rect, state: &PreviewState, tokens: &Tokens) {
-    let stroke = Stroke::new(1.0, Color32::from_white_alpha(150));
+    let stroke = Stroke::new(1.0, tokens.canvas_overlay_line.gamma_multiply(0.6));
     if state.safe_margins {
         painter.rect_stroke(monitor_geom::safe_rect(frame, ACTION_SAFE), 0.0, stroke, StrokeKind::Inside);
         painter.rect_stroke(monitor_geom::safe_rect(frame, TITLE_SAFE), 0.0, stroke, StrokeKind::Inside);

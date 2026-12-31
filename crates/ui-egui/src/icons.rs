@@ -380,7 +380,16 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, size: f32, active: bool, t: &Tokens
         t.icon
     };
     paint(ui.painter(), rect.shrink(size * 0.18), icon, col);
-    if tooltip.is_empty() { resp } else { resp.on_hover_text(tooltip) }
+    if !tooltip.is_empty() {
+        resp.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip);
+            info.selected = Some(active);
+            info
+        });
+        resp.on_hover_text(tooltip)
+    } else {
+        resp
+    }
 }
 
 /// Draws an icon button with a custom tint color when enabled.
@@ -406,7 +415,16 @@ pub fn button_tinted(ui: &mut egui::Ui, icon: Icon, size: f32, active: bool, col
         color
     };
     paint(ui.painter(), rect.shrink(size * 0.18), icon, col);
-    if tooltip.is_empty() { resp } else { resp.on_hover_text(tooltip) }
+    if !tooltip.is_empty() {
+        resp.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip);
+            info.selected = Some(active);
+            info
+        });
+        resp.on_hover_text(tooltip)
+    } else {
+        resp
+    }
 }
 
 /// Draws a small square icon button (18×18 points).
@@ -501,6 +519,11 @@ fn button_with_label_tinted(ui: &mut egui::Ui, icon: Icon, label: &str, tint: Bu
     };
     ui.painter().galley(text_pos, galley, text_color);
 
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, enabled, label);
+        info.selected = Some(tint.active);
+        info
+    });
     if tooltip.is_empty() { resp } else { resp.on_hover_text(tooltip) }
 }
 
@@ -605,5 +628,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn button_exposes_accesskit_role_label_and_selected_state() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let tokens = Tokens::dark();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = button(ui, Icon::Play, 20.0, true, &tokens, "Start Queue");
+        });
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.expect("AccessKit update should be emitted");
+        let found = update.nodes.iter().any(|(_, node)| {
+            node.role() == egui::Role::Button && node.label() == Some("Start Queue") && node.toggled() == Some(egui::accesskit::Toggled::True)
+        });
+        assert!(found, "icons::button must expose Button role, accessible label, and toggled state");
     }
 }

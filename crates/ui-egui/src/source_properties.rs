@@ -97,6 +97,7 @@ pub struct SourcePropertiesState {
     pub modified_str: Option<String>,
     pub error_message: Option<String>,
     pub loading: bool,
+    needs_initial_focus: bool,
     pending: Option<(PathBuf, std::sync::mpsc::Receiver<SourceProbeResult>)>,
 }
 
@@ -111,6 +112,7 @@ impl SourcePropertiesState {
         self.modified_str = None;
         self.error_message = None;
         self.loading = true;
+        self.needs_initial_focus = true;
 
         let (tx, rx) = std::sync::mpsc::channel();
         self.pending = Some((path.clone(), rx));
@@ -412,7 +414,16 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
 
     // --- Footer Action Bar ---
     ui.horizontal(|ui| {
-        if ui.button(tl!("📋 Copy Information")).on_hover_text(tl!("Copy formatted technical metadata to system clipboard")).clicked() {
+        if crate::icons::button_with_label(
+            ui,
+            crate::icons::Icon::Duplicate,
+            tl!("Copy Information"),
+            false,
+            tokens,
+            tl!("Copy formatted technical metadata to system clipboard"),
+        )
+        .clicked()
+        {
             let summary = state.generate_copy_summary();
             ui.ctx().copy_text(summary);
         }
@@ -424,7 +435,12 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(tl!("Close")).clicked() {
+            let close_btn = ui.button(tl!("Close"));
+            if state.needs_initial_focus {
+                close_btn.request_focus();
+                state.needs_initial_focus = false;
+            }
+            if close_btn.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 state.is_open = false;
             }
         });
