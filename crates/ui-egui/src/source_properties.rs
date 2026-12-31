@@ -6,7 +6,6 @@
 //! of formatted technical metadata to the platform clipboard.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use egui::{RichText, Ui};
 use encodercraft_source::{MediaProbe, MediaReader};
@@ -73,6 +72,20 @@ pub fn channel_layout_label(channels: u32) -> &'static str {
     }
 }
 
+/// Result computed by the background source-inspection worker.
+struct SourceProbeResult {
+    file_size: Option<u64>,
+    modified_str: Option<String>,
+    probe: Option<MediaProbe>,
+    error_message: Option<String>,
+}
+
+/// Formats a filesystem modification timestamp using `chrono` (`Rule 12`).
+pub fn format_modified_time(mod_time: std::time::SystemTime) -> String {
+    let dt: chrono::DateTime<chrono::Local> = mod_time.into();
+    dt.format("%Y-%m-%d %H:%M:%S %Z").to_string()
+}
+
 /// State for the Source Properties inspection modal.
 #[derive(Default)]
 pub struct SourcePropertiesState {
@@ -83,39 +96,70 @@ pub struct SourcePropertiesState {
     pub file_size: Option<u64>,
     pub modified_str: Option<String>,
     pub error_message: Option<String>,
+    pub loading: bool,
+    pending: Option<(PathBuf, std::sync::mpsc::Receiver<SourceProbeResult>)>,
 }
 
 impl SourcePropertiesState {
-    /// Opens the dialog and inspects essence for the specified media file path.
+    /// Opens the dialog and inspects essence for the specified media file path on a background thread.
     pub fn open_for_file(&mut self, path: PathBuf) {
         self.source_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("Media File").to_string();
         self.source_path = Some(path.clone());
         self.is_open = true;
+        self.probe = None;
+        self.file_size = None;
+        self.modified_str = None;
         self.error_message = None;
+        self.loading = true;
 
-        // Query file metadata
-        if let Ok(meta) = std::fs::metadata(&path) {
-            self.file_size = Some(meta.len());
-            if let Ok(mod_time) = meta.modified() {
-                let duration_since_epoch = mod_time.duration_since(std::time::UNIX_EPOCH).unwrap_or(Duration::ZERO);
-                let secs = duration_since_epoch.as_secs();
-                // Simple date string approximation
-                self.modified_str = Some(format!("{secs}s unix epoch"));
-            }
-        }
-
-        // Probe media stream essence via MediaReader
-        match MediaReader::open(&path) {
-            Ok(reader) => {
-                let mut probe = reader.probe().clone();
-                if probe.file_size.is_none() {
-                    probe.file_size = self.file_size;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.pending = Some((path.clone(), rx));
+        std::thread::spawn(move || {
+            let mut file_size = None;
+            let mut modified_str = None;
+            if let Ok(meta) = std::fs::metadata(&path) {
+                file_size = Some(meta.len());
+                if let Ok(mod_time) = meta.modified() {
+                    modified_str = Some(format_modified_time(mod_time));
                 }
-                self.probe = Some(probe);
             }
-            Err(err) => {
-                self.error_message = Some(crate::i18n::fill("Could not probe essence: {error}", &[("error", &err.to_string())]));
-                self.probe = None;
+
+            let (probe, error_message) = match MediaReader::open(&path) {
+                Ok(reader) => {
+                    let mut p = reader.probe().clone();
+                    if p.file_size.is_none() {
+                        p.file_size = file_size;
+                    }
+                    (Some(p), None)
+                }
+                Err(err) => (None, Some(crate::i18n::fill("Could not probe essence: {error}", &[("error", &err.to_string())]))),
+            };
+
+            let _ = tx.send(SourceProbeResult { file_size, modified_str, probe, error_message });
+        });
+    }
+
+    /// Polls any pending background probe and applies its result once complete.
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        let Some((ref expected_path, ref rx)) = self.pending else { return };
+        match rx.try_recv() {
+            Ok(res) => {
+                if self.source_path.as_ref() == Some(expected_path) {
+                    self.file_size = res.file_size;
+                    self.modified_str = res.modified_str;
+                    self.probe = res.probe;
+                    self.error_message = res.error_message;
+                    self.loading = false;
+                }
+                self.pending = None;
+                ctx.request_repaint();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                self.loading = false;
             }
         }
     }
@@ -130,6 +174,9 @@ impl SourcePropertiesState {
         }
         if let Some(size) = self.file_size {
             out.push_str(&format!("File Size: {}\n", format_bytes(size)));
+        }
+        if let Some(ref modified) = self.modified_str {
+            out.push_str(&format!("Modified: {modified}\n"));
         }
 
         if let Some(ref probe) = self.probe {
@@ -192,6 +239,16 @@ pub fn render_source_properties_dialog(ctx: &egui::Context, state: &mut SourcePr
 }
 
 fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens: &Tokens) {
+    state.poll(ui.ctx());
+
+    if state.loading {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(tl!("Inspecting media source…")).color(tokens.text_dim));
+        });
+        ui.add_space(8.0);
+    }
+
     if let Some(ref err) = state.error_message {
         ui.label(RichText::new(err).color(tokens.status_failed));
         ui.add_space(8.0);
@@ -214,6 +271,12 @@ fn render_dialog_contents(ui: &mut Ui, state: &mut SourcePropertiesState, tokens
                 if let Some(size) = state.file_size {
                     ui.label(RichText::new(tl!("File Size:")).color(tokens.text_dim));
                     ui.label(format_bytes(size));
+                    ui.end_row();
+                }
+
+                if let Some(ref modified) = state.modified_str {
+                    ui.label(RichText::new(tl!("Modified:")).color(tokens.text_dim));
+                    ui.label(modified);
                     ui.end_row();
                 }
 
@@ -415,9 +478,23 @@ mod tests {
 
     #[test]
     fn test_copy_summary_formatting() {
-        let state = SourcePropertiesState { source_name: "test_clip.mov".to_string(), file_size: Some(10485760), ..Default::default() };
+        let state = SourcePropertiesState {
+            source_name: "test_clip.mov".to_string(),
+            file_size: Some(10485760),
+            modified_str: Some("2026-12-30 12:00:00 UTC".to_string()),
+            ..Default::default()
+        };
         let summary = state.generate_copy_summary();
         assert!(summary.contains("test_clip.mov"));
         assert!(summary.contains("10.0 MB"));
+        assert!(summary.contains("2026-12-30 12:00:00 UTC"));
+    }
+
+    #[test]
+    fn test_format_modified_time_uses_chrono() {
+        let ts = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let formatted = format_modified_time(ts);
+        assert!(!formatted.contains("unix epoch"));
+        assert!(formatted.contains("2023-11-"));
     }
 }

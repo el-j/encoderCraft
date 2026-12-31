@@ -2233,19 +2233,15 @@ fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspec
 
     ui.horizontal(|ui| {
         ui.label(tl!("Post-Encode Action:"));
-        egui::ComboBox::from_id_salt("inspector_post_action")
-            .selected_text(match state.post_encode_action.as_str() {
-                "None" => tl!("Do Nothing"),
-                "Reveal" => tl!("Reveal in File Manager"),
-                "Play" => tl!("Play in Default Media Player"),
-                other => tl!(other),
-            })
-            .show_ui(ui, |ui| {
+        ui.add_enabled_ui(false, |ui| {
+            egui::ComboBox::from_id_salt("inspector_post_action").selected_text(tl!("Do Nothing (not yet implemented)")).show_ui(ui, |ui| {
                 ui.selectable_value(&mut state.post_encode_action, "None".into(), tl!("Do Nothing"));
-                ui.selectable_value(&mut state.post_encode_action, "Reveal".into(), tl!("Reveal in File Manager"));
-                ui.selectable_value(&mut state.post_encode_action, "Play".into(), tl!("Play in Default Media Player"));
             });
+        })
+        .response
+        .on_disabled_hover_text(tl!("Post-encode actions are not yet persisted or executed automatically."));
     });
+    ui.label(RichText::new(tl!("Post-encode actions (Reveal / Play) are not yet persisted or executed after export.")).small().weak());
 }
 
 fn render_loudness_tab(ui: &mut Ui, target: &mut OutputTarget) {
