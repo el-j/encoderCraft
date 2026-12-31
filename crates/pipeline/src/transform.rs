@@ -2,34 +2,83 @@
 
 use std::sync::OnceLock;
 
+use craft_color::{Transfer, from_linear, to_linear};
+use craft_color_transform::{DISPLAY_P3, Mat3, REC2020, RgbSpace, SRGB, tonemap};
 use encodercraft_color::{ColorPrimaries, ColorRange, ColorSpaceTag, MatrixCoefficients, PixelFormat, TransferFunction};
 use encodercraft_core::{ColorTag, DeinterlaceMode, EncoderError, FlipMode, Rotation, VideoFrame};
 use encodercraft_geom::Dimensions;
-use filmcraft_color::{ColorPipeline, ColorSpace, InputTransform, OutputTransform, Range};
 
-/// Converts decoded frame signals from their source transfer/gamut into the target encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ColorDescriptor {
+    transfer: Transfer,
+    primaries: PrimariesKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrimariesKind {
+    Rec709,
+    DisplayP3,
+    Rec2020,
+}
+
+impl PrimariesKind {
+    fn space(self) -> RgbSpace {
+        match self {
+            Self::Rec709 => SRGB,
+            Self::DisplayP3 => DISPLAY_P3,
+            Self::Rec2020 => REC2020,
+        }
+    }
+}
+
+impl ColorDescriptor {
+    fn is_hdr(self) -> bool {
+        matches!(self.transfer, Transfer::Pq | Transfer::Hlg)
+    }
+
+    fn convert_rgb(self, dst: ColorDescriptor, matrix: &Mat3, rgb: [f32; 3]) -> [f32; 3] {
+        let lin = [to_linear(rgb[0], self.transfer) as f64, to_linear(rgb[1], self.transfer) as f64, to_linear(rgb[2], self.transfer) as f64];
+        let mut mapped = matrix.apply(lin);
+        if self.is_hdr() && !dst.is_hdr() {
+            // Tone-map from display-referred linear (1.0 = 100 nits) into SDR using ITU-R BT.2408 EETF.
+            let max_c = mapped[0].max(mapped[1]).max(mapped[2]).max(0.0);
+            if max_c > 0.0 {
+                let nits = max_c * 100.0;
+                let mapped_nits = tonemap::eetf(nits, 1000.0, 100.0);
+                let scale = (mapped_nits / nits).clamp(0.0, 1.0);
+                for ch in &mut mapped {
+                    *ch = (*ch * scale).clamp(0.0, 1.0);
+                }
+            } else {
+                mapped = [0.0, 0.0, 0.0];
+            }
+        }
+        [
+            from_linear(mapped[0].max(0.0) as f32, dst.transfer),
+            from_linear(mapped[1].max(0.0) as f32, dst.transfer),
+            from_linear(mapped[2].max(0.0) as f32, dst.transfer),
+        ]
+    }
+}
+
+/// Converts decoded frame signals from their source transfer/gamut into the target encoding
+/// using `craft-color` and `craft-color-transform`.
 pub(crate) struct ColorTransform {
-    source: OnceLock<ColorSpace>,
-    input: OnceLock<InputTransform>,
-    output: OutputTransform,
+    source: OnceLock<ColorDescriptor>,
+    gamut_matrix: OnceLock<Mat3>,
+    target: ColorDescriptor,
     target_tag: ColorSpaceTag,
 }
 
 impl ColorTransform {
     pub(crate) fn new(target: Option<ColorTag>) -> Self {
-        let target = target.unwrap_or(ColorTag::Bt709);
-        let target_space = match target {
-            ColorTag::Bt709 => ColorSpace::Rec709,
-            ColorTag::Pq => ColorSpace::Rec2100Pq,
-            ColorTag::Hlg => ColorSpace::Rec2100Hlg,
+        let target_enum = target.unwrap_or(ColorTag::Bt709);
+        let target_desc = match target_enum {
+            ColorTag::Bt709 => ColorDescriptor { transfer: Transfer::Bt709, primaries: PrimariesKind::Rec709 },
+            ColorTag::Pq => ColorDescriptor { transfer: Transfer::Pq, primaries: PrimariesKind::Rec2020 },
+            ColorTag::Hlg => ColorDescriptor { transfer: Transfer::Hlg, primaries: PrimariesKind::Rec2020 },
         };
-        let pipeline = ColorPipeline::REC709;
-        Self {
-            source: OnceLock::new(),
-            input: OnceLock::new(),
-            output: OutputTransform::new(&pipeline, target_space),
-            target_tag: Self::target_tag(Some(target)),
-        }
+        Self { source: OnceLock::new(), gamut_matrix: OnceLock::new(), target: target_desc, target_tag: Self::target_tag(Some(target_enum)) }
     }
 
     pub(crate) fn target_tag(target: Option<ColorTag>) -> ColorSpaceTag {
@@ -46,25 +95,28 @@ impl ColorTransform {
     }
 
     pub(crate) fn apply(&self, frame: &mut VideoFrame) -> Result<(), EncoderError> {
-        let source_space = filmcraft_space(frame.color_space);
-        let known_source = self.source.get_or_init(|| source_space);
-        if *known_source != source_space {
+        let source_desc = color_descriptor(frame.color_space);
+        let known_source = self.source.get_or_init(|| source_desc);
+        if *known_source != source_desc {
             return Err(EncoderError::InvalidContainer("decoded video color space changed during the stream".into()));
         }
-        if source_space != self.output.target {
-            let input = self.input.get_or_init(|| InputTransform::new(source_space, Range::Full, &ColorPipeline::REC709, None));
+        if source_desc != self.target {
+            let matrix = self.gamut_matrix.get_or_init(|| source_desc.primaries.space().to_space(&self.target.primaries.space()));
             match frame.format {
                 PixelFormat::Rgb8 | PixelFormat::Rgba8 => {
                     let channels = if frame.format == PixelFormat::Rgb8 { 3 } else { 4 };
                     for pixel in frame.data_mut().chunks_exact_mut(channels) {
-                        let linear = input.convert([f32::from(pixel[0]) / 255.0, f32::from(pixel[1]) / 255.0, f32::from(pixel[2]) / 255.0]);
-                        let encoded = self.output.encode(linear);
+                        let encoded = source_desc.convert_rgb(
+                            self.target,
+                            matrix,
+                            [f32::from(pixel[0]) / 255.0, f32::from(pixel[1]) / 255.0, f32::from(pixel[2]) / 255.0],
+                        );
                         for (channel, value) in encoded.into_iter().enumerate() {
                             pixel[channel] = (value * 255.0).round().clamp(0.0, 255.0) as u8;
                         }
                     }
                 }
-                PixelFormat::RgbaF32 => apply_float_color_transform(frame, input, &self.output)?,
+                PixelFormat::RgbaF32 => apply_float_color_transform(frame, source_desc, self.target, matrix)?,
                 format => {
                     return Err(EncoderError::UnsupportedCodec(format!("color conversion requires RGB8, RGBA8, or RGBAF32 frames, got {format:?}")));
                 }
@@ -77,7 +129,7 @@ impl ColorTransform {
     }
 }
 
-fn apply_float_color_transform(frame: &mut VideoFrame, input: &InputTransform, output: &OutputTransform) -> Result<(), EncoderError> {
+fn apply_float_color_transform(frame: &mut VideoFrame, src: ColorDescriptor, dst: ColorDescriptor, matrix: &Mat3) -> Result<(), EncoderError> {
     for pixel in frame.data_mut().as_chunks_mut::<16>().0 {
         let rgba = pixel.as_chunks_mut::<4>().0;
         if rgba.len() != 4 {
@@ -90,7 +142,7 @@ fn apply_float_color_transform(frame: &mut VideoFrame, input: &InputTransform, o
         let r = f32::from_ne_bytes(rgba[0]);
         let g = f32::from_ne_bytes(rgba[1]);
         let b = f32::from_ne_bytes(rgba[2]);
-        let encoded = output.encode(input.convert([r, g, b]));
+        let encoded = src.convert_rgb(dst, matrix, [r, g, b]);
         for (channel, value) in encoded.into_iter().enumerate() {
             let Some(dest) = rgba.get_mut(channel) else {
                 return Err(EncoderError::Internal("RGBAF32 color channel is out of range".into()));
@@ -101,16 +153,20 @@ fn apply_float_color_transform(frame: &mut VideoFrame, input: &InputTransform, o
     Ok(())
 }
 
-fn filmcraft_space(tag: ColorSpaceTag) -> ColorSpace {
-    match (tag.primaries, tag.transfer) {
-        (_, TransferFunction::PerceptualQuantizer) => ColorSpace::Rec2100Pq,
-        (_, TransferFunction::HybridLogGamma) => ColorSpace::Rec2100Hlg,
-        (ColorPrimaries::Bt2020, _) => ColorSpace::Rec2020,
-        (ColorPrimaries::DisplayP3 | ColorPrimaries::DciP3, _) => ColorSpace::P3D65,
-        (_, TransferFunction::Srgb) => ColorSpace::Srgb,
-        (_, TransferFunction::Linear) => ColorSpace::Linear709,
-        _ => ColorSpace::Rec709,
-    }
+fn color_descriptor(tag: ColorSpaceTag) -> ColorDescriptor {
+    let transfer = match tag.transfer {
+        TransferFunction::PerceptualQuantizer => Transfer::Pq,
+        TransferFunction::HybridLogGamma => Transfer::Hlg,
+        TransferFunction::Srgb => Transfer::Srgb,
+        TransferFunction::Linear => Transfer::Linear,
+        _ => Transfer::Bt709,
+    };
+    let primaries = match tag.primaries {
+        ColorPrimaries::Bt2020 => PrimariesKind::Rec2020,
+        ColorPrimaries::DisplayP3 | ColorPrimaries::DciP3 => PrimariesKind::DisplayP3,
+        _ => PrimariesKind::Rec709,
+    };
+    ColorDescriptor { transfer, primaries }
 }
 
 fn bytes_per_pixel(format: PixelFormat) -> Result<usize, EncoderError> {

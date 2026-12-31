@@ -36,8 +36,9 @@ image = { workspace = true }
 craft-media = { workspace = true }
 craft-captions = { workspace = true }
 craft-timeline = { workspace = true }
+craft-color = { workspace = true }
+craft-color-transform = { workspace = true }
 craft-aaf = { workspace = true }
-filmcraft-color = { workspace = true }
 craft-audio = { workspace = true }
 crossbeam-channel = { workspace = true }
 rayon = { workspace = true }
