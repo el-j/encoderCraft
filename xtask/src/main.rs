@@ -2,11 +2,14 @@
 //!
 //! Pure Rust. External tools (`cargo`) are invoked through `std::process::Command`.
 
+mod assets;
 mod bench;
+mod brands;
 mod ico;
 mod layers;
 mod testrun;
 mod version;
+mod wasm;
 
 use std::process::{Command, ExitCode};
 
@@ -15,17 +18,23 @@ usage: cargo xtask <command>
 
 commands:
   layers          enforce the crate dependency layering (docs/architecture.md §2)
+  assets          verify ASSETS.md attribution and forbid committed font/.epr binaries
+  brands          scan UI code for prohibited competitor feature trademarks
+  wasm            check wasm32-unknown-unknown compatibility for core crates
   test            run workspace tests (test binaries run in parallel)
   bench           run automated transcoding performance benchmark suite
   version         print the workspace version; `version set <X.Y.Z[-pre]>` changes it
   ico             write a Windows .ico from PNGs (used by packaging/icons.sh)
-  ci              fmt --check, clippy -D warnings, test, layers (stops at first failure)
+  ci              fmt --check, clippy -D warnings, test, assets, brands, layers, wasm
 ";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("layers") => cmd_layers(),
+        Some("assets") => assets::check(),
+        Some("brands") => brands::check(),
+        Some("wasm") => wasm::check(),
         Some("test") => cmd_test(),
         Some("bench") => bench::run_benchmarks(),
         Some("ci") => cmd_ci(),
@@ -88,8 +97,17 @@ fn cmd_ci() -> Result<(), String> {
     println!("=== 3. Running tests ===");
     cmd_test()?;
 
-    println!("=== 4. Checking layers ===");
+    println!("=== 4. Checking assets ===");
+    assets::check()?;
+
+    println!("=== 5. Checking brands ===");
+    brands::check()?;
+
+    println!("=== 6. Checking layers ===");
     cmd_layers()?;
+
+    println!("=== 7. Checking wasm32 core crates ===");
+    wasm::check()?;
 
     println!("=== All CI checks passed successfully! ===");
     Ok(())
