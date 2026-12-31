@@ -11,5 +11,5 @@ pub mod service;
 pub mod settle;
 
 pub use config::{PostProcessAction, WatchFolderConfig, WatchTargetConfig};
-pub use service::WatchFolderService;
+pub use service::{WatchFolderService, WatchIngestLedger};
 pub use settle::probe_file_settled;

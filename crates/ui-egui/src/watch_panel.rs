@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use egui::{RichText, Ui};
 use encodercraft_engine::{QueueManager, cmd::CommandRegistry};
 use encodercraft_presets::PresetRegistry;
-use encodercraft_watch::{PostProcessAction, WatchFolderConfig, WatchFolderService};
+use encodercraft_watch::{PostProcessAction, WatchFolderConfig, WatchFolderService, WatchIngestLedger};
 
 use crate::file_dialogs::{self, FileDialog, first};
 use crate::i18n::tl;
@@ -20,6 +20,7 @@ pub struct WatchPanelState {
     pub last_scan_time: Option<std::time::Instant>,
     pub last_detected_count: usize,
     pub status_message: Option<String>,
+    pub ledger: WatchIngestLedger,
 }
 
 impl Default for WatchPanelState {
@@ -31,6 +32,7 @@ impl Default for WatchPanelState {
             last_scan_time: None,
             last_detected_count: 0,
             status_message: None,
+            ledger: WatchIngestLedger::new(),
         }
     }
 }
@@ -316,7 +318,7 @@ pub fn trigger_watch_scan(
     }
 
     let registry = preset_registry.lock().map(|g| g.clone()).unwrap_or_default();
-    let mut service = WatchFolderService::new(registry);
+    let mut service = WatchFolderService::with_ledger(registry, state.ledger.clone());
     for cfg in &state.configs {
         service.add_config(cfg.clone());
     }

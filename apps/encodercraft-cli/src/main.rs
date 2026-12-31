@@ -77,7 +77,7 @@ fn print_usage() {
     println!("      -o, --output <file>                 Output file path");
     println!("      --lut <file>                        Apply 3D Look-Up Table (.cube, .3dl, .look)");
     println!("      --stems                             Export discrete multichannel audio stems (.wav)");
-    println!("      --hardware                          Enable hardware acceleration (VideoToolbox / NVENC)");
+    println!("      --hardware                          Request hardware acceleration (requires active hardware bridge or external codec provider)");
     println!("      --xmp-title <title>                 Embed XMP Dublin Core title");
     println!("      --xmp-creator <creator>             Embed XMP Dublin Core author/creator");
     println!("      --sidecar-xmp                       Export external sidecar .xmp file");
@@ -505,6 +505,17 @@ fn cmd_encode(args: &[String]) -> Result<(), EncoderError> {
         pipeline_limits.audio_bytes = bytes;
     }
     let queue = Arc::new(new_cli_queue(pipeline_limits));
+    if hardware_accel && !encodercraft_platform::has_hardware_encoder() {
+        let has_video_provider =
+            queue.provider_registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner).list().iter().any(|p| {
+                p.enabled && p.manifest.operations.iter().any(|op| op.operation_kind == encodercraft_core::ProviderOperationKind::VideoEncode)
+            });
+        if !has_video_provider {
+            return Err(EncoderError::UnsupportedCodec(
+                "hardware acceleration (--hardware) is not available in this build: no native hardware encoder bridge or enabled external video codec provider was found; omit --hardware to encode with pure-Rust CPU codecs".into(),
+            ));
+        }
+    }
     let mut submitted: Vec<(String, PathBuf)> = Vec::new();
 
     for (idx, input_path) in inputs.iter().enumerate() {
@@ -1076,7 +1087,6 @@ fn cmd_daemon(args: &[String]) -> Result<(), EncoderError> {
     #[cfg(unix)]
     let _server_unix = {
         let sock_file = encodercraft_dispatch::default_socket_path();
-        let _ = std::fs::remove_file(&sock_file);
         IpcServer::bind_unix(&sock_file, handler.clone()).ok()
     };
 
@@ -1153,8 +1163,8 @@ fn cmd_mcp(args: &[String]) -> Result<(), EncoderError> {
             .map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")));
     }
     let queue_mgr = Arc::new(QueueManager::new_in_memory());
-    configure_default_preferences(&queue_mgr);
-    let preset_registry = Arc::new(Mutex::new(default_preset_registry()));
+    queue_mgr.set_conversion_preferences_memory();
+    let preset_registry = Arc::new(Mutex::new(PresetRegistry::new(None)));
     let server = McpServer::with_roots(queue_mgr, preset_registry, roots);
     server.run_stdio(stdin.lock(), stdout.lock()).map_err(|e| EncoderError::Io(format!("MCP stdio error: {e}")))
 }

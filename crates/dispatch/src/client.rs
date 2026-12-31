@@ -4,11 +4,15 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use encodercraft_core::{CraftJobSpec, EncoderError, JobStatus};
 use serde_json::json;
 
 use crate::protocol::{IpcRequest, IpcResponse};
+
+/// Socket read/write timeout applied to dispatch client connections.
+const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Connection endpoint for the dispatch client.
 #[derive(Debug, Clone)]
@@ -21,6 +25,7 @@ pub enum Endpoint {
 /// Lightweight client for dispatching render jobs to encoderCraft from sibling applications.
 pub struct DispatchClient {
     endpoint: Endpoint,
+    token: Option<String>,
     req_counter: AtomicU64,
 }
 
@@ -30,7 +35,7 @@ impl DispatchClient {
         #[cfg(unix)]
         {
             let sock_path = default_socket_path();
-            Self { endpoint: Endpoint::UnixSocket(sock_path), req_counter: AtomicU64::new(1) }
+            Self { endpoint: Endpoint::UnixSocket(sock_path), token: None, req_counter: AtomicU64::new(1) }
         }
         #[cfg(not(unix))]
         {
@@ -40,7 +45,13 @@ impl DispatchClient {
 
     /// Connects via a specific TCP host:port address.
     pub fn connect_tcp(addr: impl Into<String>) -> Self {
-        Self { endpoint: Endpoint::Tcp(addr.into()), req_counter: AtomicU64::new(1) }
+        Self { endpoint: Endpoint::Tcp(addr.into()), token: None, req_counter: AtomicU64::new(1) }
+    }
+
+    /// Supplies an explicit session token for TCP requests instead of loading the per-user token file.
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
     }
 
     /// Submits a `CraftJobSpec` to encoderCraft and returns the assigned job ID.
@@ -180,15 +191,27 @@ impl DispatchClient {
         response.result.ok_or_else(|| EncoderError::InvalidJobSpec("empty log response".into()))
     }
 
-    fn send_request(&self, req: &IpcRequest) -> Result<IpcResponse, EncoderError> {
-        let mut line = serde_json::to_string(req).map_err(|e| EncoderError::Io(format!("failed to serialize request: {e}")))?;
-        line.push('\n');
+    fn attach_tcp_token(&self, req: &IpcRequest) -> Result<IpcRequest, EncoderError> {
+        if req.token.is_some() {
+            return Ok(req.clone());
+        }
+        let token = match &self.token {
+            Some(t) => t.clone(),
+            None => crate::auth::load_or_create_ipc_token()?,
+        };
+        Ok(req.clone().with_token(token))
+    }
 
+    fn send_request(&self, req: &IpcRequest) -> Result<IpcResponse, EncoderError> {
         match &self.endpoint {
             #[cfg(unix)]
             Endpoint::UnixSocket(path) => {
                 use std::os::unix::net::UnixStream;
                 if let Ok(mut stream) = UnixStream::connect(path) {
+                    let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
+                    let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
+                    let mut line = serde_json::to_string(req).map_err(|e| EncoderError::Io(format!("failed to serialize request: {e}")))?;
+                    line.push('\n');
                     stream.write_all(line.as_bytes()).map_err(|e| EncoderError::Io(format!("failed to write to socket: {e}")))?;
                     stream.flush().map_err(|e| EncoderError::Io(format!("flush failed: {e}")))?;
 
@@ -199,9 +222,14 @@ impl DispatchClient {
                     serde_json::from_str(&resp_line).map_err(|e| EncoderError::Io(format!("failed to parse response JSON: {e}")))
                 } else {
                     // Fall back to loopback TCP (AME/ArtCraft cross-connection resilience)
+                    let authed = self.attach_tcp_token(req)?;
+                    let mut line = serde_json::to_string(&authed).map_err(|e| EncoderError::Io(format!("failed to serialize request: {e}")))?;
+                    line.push('\n');
                     let mut tcp = TcpStream::connect("127.0.0.1:8998")
                         .or_else(|_| TcpStream::connect("127.0.0.1:8999"))
                         .map_err(|e| EncoderError::Io(format!("failed to connect to encoderCraft via Unix socket {} or TCP: {e}", path.display())))?;
+                    let _ = tcp.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
+                    let _ = tcp.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
                     tcp.write_all(line.as_bytes()).map_err(|e| EncoderError::Io(format!("failed to write to tcp: {e}")))?;
                     tcp.flush().map_err(|e| EncoderError::Io(format!("flush failed: {e}")))?;
 
@@ -213,7 +241,12 @@ impl DispatchClient {
                 }
             }
             Endpoint::Tcp(addr) => {
+                let authed = self.attach_tcp_token(req)?;
+                let mut line = serde_json::to_string(&authed).map_err(|e| EncoderError::Io(format!("failed to serialize request: {e}")))?;
+                line.push('\n');
                 let mut stream = TcpStream::connect(addr).map_err(|e| EncoderError::Io(format!("failed to connect to {addr}: {e}")))?;
+                let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
+                let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
                 stream.write_all(line.as_bytes()).map_err(|e| EncoderError::Io(format!("failed to write to tcp: {e}")))?;
                 stream.flush().map_err(|e| EncoderError::Io(format!("flush failed: {e}")))?;
 

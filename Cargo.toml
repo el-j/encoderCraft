@@ -52,7 +52,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -80,6 +80,9 @@ craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce
 craft-markdown = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-html = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-idml = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
+craft-indd = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
+craft-aep = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
+craft-dxf = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-epub = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-eps = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b", default-features = false, features = ["decode", "peaks", "encode", "flac-decode", "flac-encode", "pcm-encode", "ac3-encode", "eac3-encode", "alac-encode", "alac-decode", "aac-encode", "mp3-encode", "opus-encode", "vorbis-encode", "qoa"] }
@@ -88,6 +91,8 @@ craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "3
 craft-video = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b", default-features = false, features = ["h264", "hevc", "prores", "dnx", "av1", "vp9", "vp8", "apv", "mpeg2", "mpeg4", "ffv1", "hap"] }
 craft-captions = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-cms = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
+craft-color = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
+craft-color-transform = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-gainmap = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
 craft-timeline = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b", features = ["xml", "otio"] }
 craft-aaf = { git = "https://github.com/storytold/craft-libs", rev = "3509e578ce1c5aa2e133346212502dadf204711b" }
@@ -145,7 +150,7 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 rayon = "1"
 crossbeam-channel = "0.5"
-iceoryx2 = { version = "0.10", default-features = false, features = ["std"] }
+iceoryx2 = { version = "0.11", default-features = false, features = ["std"] }
 notify = "9"
 kurbo = { version = "0.13", features = ["serde"] }
 bytemuck = "1"
@@ -178,12 +183,7 @@ egui = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43
 egui-winit = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 egui_glow = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
-egui_extras = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
-egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
-egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
-egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
-egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "c4550042e06a4bb43b2c453464b21e247e295dff" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
 
 [profile.dev.package."*"]

@@ -7,6 +7,7 @@
 pub mod audio;
 pub mod error;
 pub mod frame;
+pub mod io_bounds;
 pub mod job;
 pub mod metadata;
 pub mod provider;
@@ -15,6 +16,7 @@ pub mod timecode;
 pub use audio::{AudioChannelMapping, AudioSampleBuffer, AudioTrackLayout, ChannelLayout};
 pub use error::EncoderError;
 pub use frame::{MAX_FRAME_BUFFER_BYTES, PlaneDescriptor, VideoFrame};
+pub use io_bounds::{MAX_DOCUMENT_OR_PROJECT_BYTES, MAX_MEDIA_BUFFER_BYTES, MAX_TEXT_FILE_BYTES, read_file_bounded, read_to_string_bounded};
 pub use job::{
     AudioEncodeSettings, AudioStemMode, CaptionExportFormat, ClientInfo, ColorTag, ContainerType, CraftJobSpec, CropConfig, DeinterlaceMode,
     FlipMode, FrameRateMode, JobPriority, JobStatus, MediaStreamKind, NameOverlayConfig, OutputTarget, OverlayAnchor, PixelAspectRatioConform,

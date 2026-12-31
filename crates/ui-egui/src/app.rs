@@ -121,6 +121,13 @@ impl EncoderCraftApp {
         encodercraft_pipeline::init_universal_media_openers();
         let brightness = Brightness::Dark;
         let tokens = Tokens::for_brightness(brightness);
+        let interrupted_count = queue_mgr.interrupted_job_ids().len();
+        let conversion_status = (interrupted_count > 0).then(|| {
+            crate::i18n::fill(
+                "Recovered {count} interrupted job(s) from previous session; partial temp files were cleaned.",
+                &[("count", &interrupted_count.to_string())],
+            )
+        });
 
         Self {
             queue_mgr,
@@ -177,7 +184,7 @@ impl EncoderCraftApp {
             last_saved_workspaces: None,
             fonts_language: None,
             pending_conversion_approvals: VecDeque::new(),
-            conversion_status: None,
+            conversion_status,
             control: None,
             control_shots: Vec::new(),
         }
@@ -1175,7 +1182,7 @@ impl EncoderCraftApp {
     /// queue items if configured in preferences.
     pub fn on_exit(&mut self) {
         if self.prefs_state.prefs.remove_finished_on_exit {
-            let _ = self.queue_mgr.clear_completed_jobs();
+            self.dispatch_engine_command("queue.clear_finished", serde_json::json!({}));
         }
         self.updater.start_pending_update();
     }
@@ -1351,7 +1358,7 @@ impl EncoderCraftApp {
             has_pending_jobs,
             is_worker_active,
         ) {
-            let _ = self.queue_mgr.start_queue();
+            self.dispatch_engine_command("queue.start", serde_json::json!({}));
         }
 
         let is_hovering = ui.input(|i| !i.raw.hovered_files.is_empty());

@@ -468,3 +468,19 @@ Second subtitle line.
     assert!(vtt_text.contains("WEBVTT"));
     assert!(vtt_text.contains("First subtitle line."));
 }
+
+#[test]
+fn test_cli_hardware_flag_reports_unavailable_honestly() {
+    let bin = env!("CARGO_BIN_EXE_encodercraft-cli");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("tone.wav");
+    std::fs::write(&input, vec![0u8; 64]).unwrap();
+    let output = dir.path().join("out.mp4");
+
+    let run = Command::new(bin).args(["encode"]).arg(&input).args(["-o"]).arg(&output).arg("--hardware").output().expect("run encode --hardware");
+
+    assert!(!run.status.success(), "expected --hardware to fail honestly when no hardware bridge or provider exists");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("hardware acceleration (--hardware) is not available"), "{stderr}");
+    assert!(!output.exists());
+}

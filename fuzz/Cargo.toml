@@ -25,14 +25,18 @@ workspace = true
 
 [dependencies]
 encodercraft-audio-dsp = { path = "../crates/audio-dsp" }
+encodercraft-color = { path = "../crates/color" }
 encodercraft-core = { path = "../crates/core" }
 encodercraft-demux = { path = "../crates/demux" }
 encodercraft-dispatch = { path = "../crates/dispatch" }
 encodercraft-engine = { path = "../crates/engine" }
 encodercraft-ipc = { path = "../crates/ipc" }
 encodercraft-image-codecs = { path = "../crates/image-codecs" }
+encodercraft-mcp = { path = "../crates/mcp" }
+encodercraft-pipeline = { path = "../crates/pipeline" }
 encodercraft-presets = { path = "../crates/presets" }
 encodercraft-source = { path = "../crates/source" }
+encodercraft-spatial-io = { path = "../crates/spatial-io" }
 libfuzzer-sys = "0.4"
 serde_json = "1"
 tempfile = "3"
@@ -82,6 +86,55 @@ bench = false
 [[bin]]
 name = "ipc_message"
 path = "fuzz_targets/ipc_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cad_parse"
+path = "fuzz_targets/cad_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "document_parse"
+path = "fuzz_targets/document_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "layered_image_parse"
+path = "fuzz_targets/layered_image_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spatial_3d_parse"
+path = "fuzz_targets/spatial_3d_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "captions_and_lut_parse"
+path = "fuzz_targets/captions_and_lut_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "project_parse"
+path = "fuzz_targets/project_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_roots"
+path = "fuzz_targets/mcp_roots.rs"
 test = false
 doc = false
 bench = false

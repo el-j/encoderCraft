@@ -101,11 +101,11 @@
 
 | Format | Extensions | Architecture & Schema | Mesh & Geometry | Materials & Textures | Animation & Rigs | Status / Source |
 |---|---|---|---|---|---|---|
-| **USD / USDC / USDZ** | `.usd`, `.usdc`, `.usdz` | Pixar Universal Scene Description (Binary & Packaged) | Polygonal meshes, subdivision surfaces, normals, UVs | UsdPreviewSurface PBR materials, packed textures | Skeletal animation, skinning, blend shapes | Full (D, E). `texturecraft-formats`. Native USDZ for iOS AR Quick Look. |
-| **glTF 2.0 / GLB** | `.gltf`, `.glb` | Khronos Web 3D Standard (JSON + Binary Chunk) | Vertex buffers, indices, morph targets, vertex colors | Metallic-Roughness PBR, KHR material extensions | Node hierarchies, skeletal rigging, TRS animations | Full (D, E). `texturecraft-formats` & `vectorcraft-three-d`. Web 3D standard. |
-| **Autodesk FBX** | `.fbx` | Binary & ASCII interchange | Polygonal geometry, smoothing groups | Lambert, Blinn, Phong, PBR maps | Complex skeletal hierarchies, skinning weights | Full (D, E). `texturecraft-formats`. Game engine exchange. |
-| **Wavefront OBJ** | `.obj`, `.mtl` | Classic ASCII polygonal format | Points, lines, faces (`f v/vt/vn`) | Basic material definitions in accompanying `.mtl` | Static geometry only | Full (D, E). `texturecraft-formats`. 100% universal compatibility. |
-| **Alembic** | `.abc` | VFX high-performance geometry cache | High-density animated meshes, point clouds | Attribute references | Baked vertex animation sequences | Full (D, E). `texturecraft-formats`. Cinema & VFX standard. |
+| **USD / USDC / USDZ** | `.usd`, `.usdc`, `.usdz` | Pixar Universal Scene Description (Binary & Packaged) | Polygonal meshes, subdivision surfaces, normals, UVs | UsdPreviewSurface PBR materials, packed textures | Skeletal animation, skinning, blend shapes | Full (D, E). `craft-usd`. Binary USDC Crate 0.8.0 read/write & USDZ packaging. |
+| **glTF 2.0 / GLB** | `.gltf`, `.glb` | Khronos Web 3D Standard (JSON + Binary Chunk) | Vertex buffers, indices, morph targets, vertex colors | Metallic-Roughness PBR, KHR material extensions | Node hierarchies, skeletal rigging, TRS animations | Full (D, E). `craft-mesh`. Web 3D standard. |
+| **Autodesk FBX** | `.fbx` | Binary & ASCII interchange | Polygonal geometry, smoothing groups | Lambert, Blinn, Phong, PBR maps | Complex skeletal hierarchies, skinning weights | Read (D: ASCII + binary via `craft-mesh`); Write (E: ASCII FBX 7.4; binary FBX write returns `UnsupportedCodec`). |
+| **Wavefront OBJ** | `.obj`, `.mtl` | Classic ASCII polygonal format | Points, lines, faces (`f v/vt/vn`) | Basic material definitions in accompanying `.mtl` | Static geometry only | Full (D, E). `craft-mesh`. 100% universal compatibility. |
+| **Alembic** | `.abc` | VFX high-performance geometry cache | High-density animated meshes, point clouds | Attribute references | Baked vertex animation sequences | Read-only Ogawa (D: via `craft-mesh`; HDF5 and `.abc` write return `UnsupportedCodec`). |
 | **Collada** | `.dae` | ISO/PAS 17506 XML schema | Geometry meshes, visual scenes | Common profile materials | Scene hierarchies, node transforms | Full (D, E). `texturecraft-formats`. Digital asset exchange. |
 | **Stereolithography** | `.stl` | 3D Printing standard (ASCII & Binary) | Triangular facets with normal vectors | No color or material | Static geometry only | Full (D, E). `texturecraft-formats`. Additive manufacturing standard. |
 | **Stanford Polygon** | `.ply` | 3D scanner format (ASCII & Binary) | Vertices, polygons, arbitrary properties | Per-vertex RGB color, confidence values | Static geometry only | Full (D, E). `texturecraft-formats`. Point cloud & scan data. |
@@ -132,7 +132,7 @@
 |---|---|---|---|---|
 | **PDF Optimization & Linearization** | `.pdf` | Commercial document distribution | Downsamples embedded images, strips orphaned metadata, linearizes for Fast Web View. | `pdfcraft-optimize` |
 | **PDF to Editable Office / Web** | `.docx`, `.html`, `.md`, `.rtf` | Document reflow and conversion | Extracts layout, headings, paragraphs, and tables from PDF into Word, HTML5, or Markdown. | `pdfcraft-export` |
-| **InDesign Markup (IDML)** | `.idml` | Page layout exchange | Converts multi-page spreads, stories, swatches, and typography between Craft and InDesign. | `designcraft-idml` |
+| **InDesign Markup (IDML / INDD)** | `.idml`, `.indd` | Page layout exchange | Converts multi-page spreads, stories, and text between Craft and InDesign (`.indd` binary files are converted to IDML via `craft-indd`). | `craft-indd`, `craft-idml` |
 | **EPUB 3** | `.epub` | Digital book publishing | Reflowable and fixed-layout EPUB packages with embedded fonts and CSS. | `designcraft-epub` |
 | **OpenXML Word** | `.docx` | Word processing documents | Generates formatted Microsoft Word files with styles and tables. | `wordcraft-docx` |
 | **OpenXML Presentation** | `.pptx` | Slideshows and pitch decks | Generates PowerPoint slides, vector graphics, and master layouts. | `deckcraft-pptx` |

@@ -64,12 +64,7 @@ impl Drop for PipeStreamGuard {
 }
 
 fn import_craft_mesh(path: &Path) -> Result<encodercraft_spatial_io::TriangleMesh, EncoderError> {
-    const MAX_MESH_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
-    let metadata = std::fs::metadata(path).map_err(|error| EncoderError::Io(format!("failed to inspect 3D mesh `{}`: {error}", path.display())))?;
-    if metadata.len() > MAX_MESH_SOURCE_BYTES {
-        return Err(EncoderError::InvalidContainer(format!("3D mesh `{}` exceeds the {MAX_MESH_SOURCE_BYTES}-byte limit", path.display())));
-    }
-    let bytes = std::fs::read(path).map_err(|error| EncoderError::Io(format!("failed to read 3D mesh `{}`: {error}", path.display())))?;
+    let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("mesh");
     import_mesh_bytes(name, &bytes)
 }
@@ -380,6 +375,12 @@ impl TranscodePipeline {
         {
             return Ok(encoder);
         }
+        if target.hardware_acceleration && !encodercraft_platform::has_hardware_encoder() {
+            log::warn!(
+                "Hardware acceleration requested for target '{}', but no hardware encoder bridge is active; falling back to pure-Rust CPU software encoder (ADR 0001)",
+                target.target_id
+            );
+        }
         let codec_kind = resolve_codec(target, codec_kind)?;
         create_video_encoder_with(codec_kind, dims.width, dims.height, fps, params)
     }
@@ -392,7 +393,7 @@ impl TranscodePipeline {
     fn frame_processor(&self, target: &OutputTarget, fps: Rational64) -> Result<FrameProcessor, EncoderError> {
         let lut = match &target.lut_path {
             Some(path) => {
-                let content = std::fs::read_to_string(path).map_err(|e| EncoderError::Io(format!("failed to read LUT file: {e}")))?;
+                let content = encodercraft_core::read_to_string_bounded(path, encodercraft_core::MAX_TEXT_FILE_BYTES)?;
                 Some(crate::lut::Lut3D::parse_auto(&content)?)
             }
             None => None,
@@ -761,10 +762,8 @@ impl TranscodePipeline {
             SourceDescriptor::File { path, .. } => path,
             _ => return Err(EncoderError::InvalidJobSpec("PDF raster export requires a file source".into())),
         };
-        let bytes = std::fs::read(path).map_err(|error| EncoderError::Io(format!("failed to read PDF `{}`: {error}", path.display())))?;
-        if bytes.len() > MAX_PDF_BYTES {
-            return Err(EncoderError::InvalidContainer(format!("PDF exceeds the {MAX_PDF_BYTES}-byte raster limit")));
-        }
+        let bytes = encodercraft_core::read_file_bounded(path, MAX_PDF_BYTES as u64)
+            .map_err(|error| EncoderError::InvalidContainer(format!("failed to read PDF `{}`: {error}", path.display())))?;
         if !bytes.starts_with(b"%PDF-") {
             return Err(EncoderError::InvalidContainer("not a PDF file".into()));
         }
@@ -1041,7 +1040,7 @@ impl TranscodePipeline {
         // Direct SVG passthrough and CAD-to-SVG specialization
         if target.container == ContainerType::Svg
             && let SourceDescriptor::File { path, .. } = &self.spec.source
-            && let Ok(bytes) = std::fs::read(path)
+            && let Ok(bytes) = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)
         {
             if let Ok(cad) = encodercraft_spatial_io::CadDrawing::from_bytes_auto(&bytes) {
                 let svg = cad.to_svg();
@@ -1061,8 +1060,7 @@ impl TranscodePipeline {
 
         let mut canvas = match &self.spec.source {
             SourceDescriptor::File { path, .. } if path.exists() => {
-                let bytes =
-                    std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read source vector file `{}`: {e}", path.display())))?;
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
                 if bytes.starts_with(b"\x89CRAFT\x00\x01V") {
                     encodercraft_image_codecs::VectorCanvas::from_vectorcraft(&bytes)
                         .map_err(|e| EncoderError::InvalidJobSpec(format!("failed to parse .vectorcraft: {e}")))?
@@ -1206,7 +1204,7 @@ impl TranscodePipeline {
     fn execute_cad_transcode(&self, target: &OutputTarget, start_time: Instant) -> Result<(), EncoderError> {
         let mut drawing = match &self.spec.source {
             SourceDescriptor::File { path, .. } if path.exists() => {
-                let bytes = std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read source CAD file `{}`: {e}", path.display())))?;
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
                 if let Ok(cad) = encodercraft_spatial_io::CadDrawing::from_bytes_auto(&bytes) {
                     cad
                 } else if let Ok(canvas) = encodercraft_image_codecs::VectorCanvas::from_svg(&String::from_utf8_lossy(&bytes))
@@ -1308,17 +1306,8 @@ impl TranscodePipeline {
                 match ext.as_str() {
                     "obj" | "stl" | "ply" | "glb" | "gltf" | "usdz" | "dae" | "fbx" | "abc" | "usdc" | "usd" | "usda" => import_craft_mesh(path)?,
                     "step" | "stp" | "splat" => {
-                        let metadata = std::fs::metadata(path)
-                            .map_err(|error| EncoderError::Io(format!("failed to inspect source 3D file `{}`: {error}", path.display())))?;
                         const MAX_SPATIAL_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
-                        if metadata.len() > MAX_SPATIAL_SOURCE_BYTES {
-                            return Err(EncoderError::InvalidContainer(format!(
-                                "source 3D file `{}` exceeds the {MAX_SPATIAL_SOURCE_BYTES}-byte limit",
-                                path.display()
-                            )));
-                        }
-                        let bytes = std::fs::read(path)
-                            .map_err(|error| EncoderError::Io(format!("failed to read source 3D file `{}`: {error}", path.display())))?;
+                        let bytes = encodercraft_core::read_file_bounded(path, MAX_SPATIAL_SOURCE_BYTES)?;
                         match ext.as_str() {
                             "step" | "stp" => {
                                 let text = std::str::from_utf8(&bytes)
@@ -1373,19 +1362,19 @@ impl TranscodePipeline {
                 std::fs::write(&target.output_path, usdz_bytes).map_err(|e| EncoderError::Io(format!("failed to write USDZ file: {e}")))?;
             }
             ContainerType::Usdc => {
-                let usdc_bytes = encodercraft_spatial_io::write_usdc(&mesh);
+                let usdc_bytes = encodercraft_spatial_io::write_usdc(&mesh)?;
                 std::fs::write(&target.output_path, usdc_bytes).map_err(|e| EncoderError::Io(format!("failed to write USDC file: {e}")))?;
             }
             ContainerType::Fbx => {
-                let fbx_bytes = encodercraft_spatial_io::write_fbx_binary(&mesh);
-                std::fs::write(&target.output_path, fbx_bytes).map_err(|e| EncoderError::Io(format!("failed to write FBX file: {e}")))?;
+                let fbx_text = encodercraft_spatial_io::write_fbx_ascii(&mesh);
+                std::fs::write(&target.output_path, fbx_text.as_bytes()).map_err(|e| EncoderError::Io(format!("failed to write FBX file: {e}")))?;
             }
             ContainerType::Collada => {
                 let dae_text = encodercraft_spatial_io::write_collada(&mesh);
                 std::fs::write(&target.output_path, dae_text.as_bytes()).map_err(|e| EncoderError::Io(format!("failed to write DAE file: {e}")))?;
             }
             ContainerType::Alembic => {
-                let abc_bytes = encodercraft_spatial_io::write_alembic_ogawa(&mesh);
+                let abc_bytes = encodercraft_spatial_io::write_alembic_ogawa(&mesh)?;
                 std::fs::write(&target.output_path, abc_bytes).map_err(|e| EncoderError::Io(format!("failed to write ABC file: {e}")))?;
             }
             ContainerType::Splat => {
@@ -1483,8 +1472,7 @@ impl TranscodePipeline {
         let mut doc =
             match &self.spec.source {
                 SourceDescriptor::File { path, .. } if path.exists() => {
-                    let bytes = std::fs::read(path)
-                        .map_err(|e| EncoderError::Io(format!("failed to read source document file `{}`: {e}", path.display())))?;
+                    let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
                     if bytes.starts_with(b"%PDF-") {
                         if !is_docx_target && !is_md_target && !is_html_target && pages.is_none() {
                             std::fs::write(&target.output_path, &bytes).map_err(|e| EncoderError::Io(format!("failed to write PDF file: {e}")))?;
@@ -1569,8 +1557,7 @@ impl TranscodePipeline {
         let mut doc =
             match &self.spec.source {
                 SourceDescriptor::File { path, .. } if path.exists() => {
-                    let bytes = std::fs::read(path)
-                        .map_err(|e| EncoderError::Io(format!("failed to read source document file `{}`: {e}", path.display())))?;
+                    let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
                     if bytes.starts_with(b"%PDF-") {
                         crate::document::DocumentCanvas::from_pdf_bytes(&bytes)?
                     } else if path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| {
@@ -1641,8 +1628,7 @@ impl TranscodePipeline {
     fn execute_layered_image(&self, target: &OutputTarget, start_time: Instant) -> Result<(), EncoderError> {
         let mut image = match &self.spec.source {
             SourceDescriptor::File { path, .. } if path.exists() => {
-                let bytes =
-                    std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read source layered image `{}`: {e}", path.display())))?;
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_MEDIA_BUFFER_BYTES)?;
                 encodercraft_image_codecs::LayeredImage::from_bytes_auto(&bytes)?
             }
             _ => {
@@ -1698,8 +1684,7 @@ impl TranscodePipeline {
     fn execute_motion_project(&self, target: &OutputTarget, start_time: Instant) -> Result<(), EncoderError> {
         let mut project = match &self.spec.source {
             SourceDescriptor::File { path, .. } => {
-                let bytes =
-                    std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read source motion file `{}`: {e}", path.display())))?;
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
                 if bytes.starts_with(b"\x89CRAFT\x00\x01E") {
                     crate::project::MotionProject::from_effectcraft_binary(&bytes)?
                 } else if bytes.starts_with(b"RIFX") {
@@ -1756,7 +1741,7 @@ impl TranscodePipeline {
     fn execute_timeline_project(&self, target: &OutputTarget, start_time: Instant) -> Result<(), EncoderError> {
         let mut project = match &self.spec.source {
             SourceDescriptor::File { path, .. } => {
-                let bytes = std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read source NLE file `{}`: {e}", path.display())))?;
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
                 if bytes.starts_with(b"\x89CRAFT\x00\x01F") {
                     crate::project::TimelineProject::from_filmcraft_binary(&bytes)?
                 } else if bytes.starts_with(&[0x1f, 0x8b]) || bytes.windows(13).any(|w| w == b"<PremiereData") {
@@ -1822,8 +1807,7 @@ impl TranscodePipeline {
     fn execute_daw_session(&self, target: &OutputTarget, start_time: Instant) -> Result<(), EncoderError> {
         let session = match &self.spec.source {
             SourceDescriptor::File { path, .. } if path.exists() => {
-                let bytes =
-                    std::fs::read(path).map_err(|e| EncoderError::Io(format!("failed to read source DAW session file `{}`: {e}", path.display())))?;
+                let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
                 if bytes.starts_with(b"\x89CRAFT\x00\x01S") {
                     encodercraft_audio_dsp::DawSession::from_soundcraft_binary(&bytes)?
                 } else {
@@ -1959,17 +1943,6 @@ impl TranscodePipeline {
         let dims = input.dims();
         let fps = input.fps();
         let frame_ticks = u32::try_from(fps.den).map_err(|_| EncoderError::InvalidJobSpec("frame rate denominator is too large".into()))?;
-
-        if target.hardware_acceleration {
-            let caps = encodercraft_platform::detect_hardware();
-            log::info!(
-                "Hardware acceleration requested: {} (H.264={}, HEVC={}, ProRes={})",
-                caps.device_name,
-                caps.supports_h264,
-                caps.supports_hevc,
-                caps.supports_prores
-            );
-        }
 
         let lower_preset = target.preset_name.to_ascii_lowercase();
         let codec_kind = if is_mov && lower_preset.contains("prores") {
@@ -2204,7 +2177,7 @@ impl TranscodePipeline {
         let codec_kind = VideoCodecKind::H264;
         let codec_kind = resolve_codec(target, codec_kind)?;
         let pixel_format = target_pixel_format(target)?;
-        let mut encoder = self.create_video_encoder(target, codec_kind, dims, fps, &encode_params(target))?;
+        let mut encoder = self.create_video_encoder(target, codec_kind, dims, fps, &EncodeParams { annex_b: true, ..encode_params(target) })?;
 
         let staged = StagedOutput::new(&target.output_path)?;
         let out_file = std::fs::OpenOptions::new()
@@ -3550,13 +3523,38 @@ mod tests {
         indd_bytes.extend_from_slice(b"ObjectStreams<spread><story>Spring Collection</story></spread>");
         std::fs::write(&indd_in, &indd_bytes).unwrap();
 
+        // Corrupt/truncated INDD payloads are rejected honestly rather than fabricating placeholder pages.
+        let indd_spec = CraftJobSpec {
+            version: "1.0".into(),
+            job_id: "test-indd-corrupt".into(),
+            client_info: ClientInfo { app_name: "designcraft".into(), app_version: "1.0".into(), pid: 101, user_notes: None },
+            priority: JobPriority::Normal,
+            start_policy: StartPolicy::AutoStart,
+            source: SourceDescriptor::File { path: indd_in, start_tick: None, duration_ticks: None, timebase: None },
+            targets: vec![OutputTarget {
+                target_id: "t_designcraft".into(),
+                output_path: designcraft_out.clone(),
+                preset_name: "ArtCraft Native DesignCraft".into(),
+                container: ContainerType::ArtcraftDesigncraft,
+                ..Default::default()
+            }],
+        };
+        let indd_err = TranscodePipeline::new(indd_spec).execute().expect_err("corrupt INDD payload must be rejected");
+        assert!(indd_err.to_string().contains("failed to decode Adobe InDesign"), "unexpected INDD error: {indd_err}");
+
+        // Real IDML input -> DesignCraft, IDML, PDF/X-4.
+        let idml_in = dir.path().join("brochure.idml");
+        let mut src_doc = crate::document::DocumentCanvas::new("Spring Brochure");
+        src_doc.pages[0].add_text(54.0, 720.0, 400.0, 20.0, "Spring Collection", 14.0);
+        std::fs::write(&idml_in, src_doc.to_idml_bytes().unwrap()).unwrap();
+
         let spec = CraftJobSpec {
             version: "1.0".into(),
             job_id: "test-prepress-job".into(),
             client_info: ClientInfo { app_name: "designcraft".into(), app_version: "1.0".into(), pid: 101, user_notes: None },
             priority: JobPriority::Normal,
             start_policy: StartPolicy::AutoStart,
-            source: SourceDescriptor::File { path: indd_in, start_tick: None, duration_ticks: None, timebase: None },
+            source: SourceDescriptor::File { path: idml_in, start_tick: None, duration_ticks: None, timebase: None },
             targets: vec![
                 OutputTarget {
                     target_id: "t_designcraft".into(),
@@ -4389,8 +4387,9 @@ mod tests {
     fn test_motion_and_nle_pipeline() {
         let tmp = tempfile::tempdir().unwrap();
 
-        // 1. Motion Graphics: AEP -> EffectCraft
+        // 1. Motion Graphics: truncated/fake AEP is honestly rejected; real EffectCraft -> EffectCraft + AEP.
         let aep_in = tmp.path().join("motion.aep");
+        let effectcraft_in = tmp.path().join("source.effectcraft");
         let effectcraft_out = tmp.path().join("motion.effectcraft");
         let aep_out = tmp.path().join("exported.aep");
 
@@ -4403,13 +4402,33 @@ mod tests {
         rifx.extend_from_slice(&1080u32.to_be_bytes());
         std::fs::write(&aep_in, &rifx).unwrap();
 
+        let bad_aep_spec = CraftJobSpec {
+            version: "1.0".into(),
+            job_id: "job-bad-aep".into(),
+            client_info: ClientInfo { app_name: "effectcraft".into(), app_version: "1.0".into(), pid: 10, user_notes: None },
+            priority: JobPriority::Normal,
+            start_policy: StartPolicy::AutoStart,
+            source: SourceDescriptor::File { path: aep_in, start_tick: None, duration_ticks: None, timebase: None },
+            targets: vec![OutputTarget {
+                target_id: "t_eff".into(),
+                container: ContainerType::ArtcraftEffectcraft,
+                output_path: effectcraft_out.clone(),
+                ..Default::default()
+            }],
+        };
+        assert!(TranscodePipeline::new(bad_aep_spec).execute().is_err());
+
+        let mut src_motion = crate::project::MotionProject::new("Motion Source");
+        src_motion.add_comp(crate::project::MotionComp::new("Main", 1920, 1080, 29.97, 150));
+        std::fs::write(&effectcraft_in, src_motion.to_effectcraft_binary().unwrap()).unwrap();
+
         let motion_spec = CraftJobSpec {
             version: "1.0".into(),
             job_id: "job-motion".into(),
             client_info: ClientInfo { app_name: "effectcraft".into(), app_version: "1.0".into(), pid: 10, user_notes: None },
             priority: JobPriority::Normal,
             start_policy: StartPolicy::AutoStart,
-            source: SourceDescriptor::File { path: aep_in, start_tick: None, duration_ticks: None, timebase: None },
+            source: SourceDescriptor::File { path: effectcraft_in, start_tick: None, duration_ticks: None, timebase: None },
             targets: vec![
                 OutputTarget {
                     target_id: "t_eff".into(),

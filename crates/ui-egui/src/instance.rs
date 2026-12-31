@@ -289,12 +289,11 @@ mod tests {
     #[test]
     fn a_later_launch_hands_its_files_to_the_running_encodercraft() {
         #[cfg(unix)]
-        let folder = PathBuf::from("/tmp").join(format!("ec-instance-{}", std::process::id()));
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
         #[cfg(not(unix))]
-        let folder = std::env::temp_dir().join(format!("ec-instance-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().to_path_buf();
         // craft-ipc makes the runtime folder itself, not its parent.
-        std::fs::create_dir_all(&folder).unwrap();
         let dir = RuntimeDir::at(folder.join("run")).unwrap();
         let later = std::process::id().wrapping_add(1);
         let clip = folder.join("clip.mov");
@@ -338,15 +337,12 @@ mod tests {
 
         drop(app);
         assert!(!hand_off_in(&dir, std::slice::from_ref(&clip), later), "gone: the next launch starts by itself");
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn a_second_launch_cannot_claim_the_queue_before_handoff_is_ready() {
-        let folder = std::env::temp_dir().join(format!("encodercraft-election-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let dir = RuntimeDir::at(folder.join("run")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = RuntimeDir::at(temp.path().join("run")).unwrap();
 
         let first = try_claim(&dir).unwrap();
         assert!(first.is_some());
@@ -354,7 +350,6 @@ mod tests {
 
         drop(first);
         assert!(try_claim(&dir).unwrap().is_some());
-        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

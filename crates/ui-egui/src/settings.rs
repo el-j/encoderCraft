@@ -229,21 +229,13 @@ impl WorkspaceShortcuts {
     }
 
     pub fn load(path: &Path) -> Self {
-        match std::fs::metadata(path) {
-            Ok(metadata) if metadata.len() > MAX_SHORTCUTS_BYTES => {
-                log::warn!("keyboard shortcuts file exceeds the {MAX_SHORTCUTS_BYTES}-byte limit; using defaults");
-                Self::default()
-            }
-            Ok(_) => match std::fs::read_to_string(path) {
-                Ok(text) => Self::from_json(&text),
-                Err(error) => {
-                    log::warn!("could not read keyboard shortcuts from {}: {error}", path.display());
-                    Self::default()
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+        if !path.exists() {
+            return Self::default();
+        }
+        match encodercraft_core::read_to_string_bounded(path, MAX_SHORTCUTS_BYTES) {
+            Ok(text) => Self::from_json(&text),
             Err(error) => {
-                log::warn!("could not inspect keyboard shortcuts at {}: {error}", path.display());
+                log::warn!("could not read keyboard shortcuts from {}: {error}", path.display());
                 Self::default()
             }
         }
@@ -293,7 +285,7 @@ pub fn favorites_path(dir: &Path) -> PathBuf {
 
 /// Loads favourite folders, dropping duplicates. Missing or corrupt files give an empty list.
 pub fn load_favorites(path: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(text) = encodercraft_core::read_to_string_bounded(path, encodercraft_core::MAX_TEXT_FILE_BYTES) else { return Vec::new() };
     let mut list: Vec<PathBuf> = serde_json::from_str(&text).unwrap_or_default();
     let mut seen = Vec::new();
     list.retain(|p| {
@@ -321,7 +313,7 @@ pub fn watch_folders_path(dir: &Path) -> PathBuf {
 /// Loads saved watch folders. Missing or unreadable files yield an empty list; folders on
 /// disconnected volumes are kept so they work again when the volume returns.
 pub fn load_watch_folders(path: &Path) -> Vec<WatchFolderConfig> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(text) = encodercraft_core::read_to_string_bounded(path, encodercraft_core::MAX_TEXT_FILE_BYTES) else { return Vec::new() };
     match serde_json::from_str::<WatchFile>(&text) {
         Ok(file) => {
             let mut seen = Vec::new();

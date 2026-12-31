@@ -164,6 +164,7 @@ pub struct VectorPreview {
     pub height: f32,
     pub element_count: usize,
     pub texture: Option<egui::TextureHandle>,
+    pub vector_pixels: Option<(usize, usize, Vec<u8>)>,
     pub summary: String,
 }
 
@@ -210,6 +211,18 @@ impl Spatial3DPreview {
     }
 }
 
+/// Result sent back by the background universal-preview loader thread.
+struct LoadedUniversal {
+    summary: String,
+    size: (u32, u32),
+    frame_count: u64,
+    fps: f64,
+    source_pixels: Option<(usize, usize, Vec<u8>)>,
+    media: UniversalMediaState,
+}
+
+type PendingPdfResult = Option<(u32, u32, Vec<u8>)>;
+
 /// State for the preview canvas and scrub controls.
 pub struct PreviewState {
     pub active_job_id: Option<String>,
@@ -230,6 +243,9 @@ pub struct PreviewState {
     render_error: Option<String>,
     scope_texture: Option<egui::TextureHandle>,
     scope_key: Option<(ScopeMode, PreviewMode, Option<u64>)>,
+    pending_universal: Option<(PathBuf, std::sync::mpsc::Receiver<Option<LoadedUniversal>>)>,
+    pending_pdf: Option<(PathBuf, usize, std::sync::mpsc::Receiver<PendingPdfResult>)>,
+    pdf_failed_key: Option<(PathBuf, usize)>,
 }
 
 impl Default for PreviewState {
@@ -252,6 +268,9 @@ impl Default for PreviewState {
             render_error: None,
             scope_texture: None,
             scope_key: None,
+            pending_universal: None,
+            pending_pdf: None,
+            pdf_failed_key: None,
         }
     }
 }
@@ -286,6 +305,9 @@ impl PreviewState {
         self.pan = Vec2::ZERO;
         self.scope_key = None;
         self.universal_media = None;
+        self.pending_universal = None;
+        self.pending_pdf = None;
+        self.pdf_failed_key = None;
         let missing = match &j.source {
             SourceDescriptor::File { .. } => "Source file is offline",
             _ => "Preview is not available for this source type",
@@ -315,230 +337,141 @@ impl PreviewState {
         self.transport = Transport::default();
         self.render = None;
         self.universal_media = None;
+        self.pending_universal = None;
+        self.pending_pdf = None;
+        self.pdf_failed_key = None;
     }
 
     fn load_universal(&mut self, path: &std::path::Path) {
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-        match ext.as_str() {
-            "wav" | "mp3" | "flac" | "aiff" | "aif" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "caf" => {
-                if let Ok(bytes) = std::fs::read(path)
-                    && let Ok(buffer) = encodercraft_audio_dsp::io::decode_audio(&bytes)
-                {
-                    let sample_rate = buffer.sample_rate;
-                    let channels = buffer.channel_count() as u16;
-                    let dur = buffer.samples_per_channel() as f64 / buffer.sample_rate.max(1) as f64;
-                    let planar = buffer.into_planar_channels();
-                    let samples = planar.first().cloned().unwrap_or_default();
-                    let peaks_overview = craft_audio::peaks::Peaks::build(&samples);
-                    let num_points = 256;
-                    let mut waveform = Vec::with_capacity(num_points);
-                    let total_samples = samples.len();
-                    if total_samples > 0 {
-                        let step = total_samples as f32 / num_points as f32;
-                        for i in 0..num_points {
-                            let start = (i as f32 * step) as usize;
-                            let end = (((i + 1) as f32 * step) as usize).min(total_samples);
-                            let (min, max) = peaks_overview.minmax(&samples, start, end);
-                            waveform.push(max.abs().max(min.abs()).clamp(0.0, 1.0));
-                        }
+        let supported = matches!(
+            ext.as_str(),
+            "wav"
+                | "mp3"
+                | "flac"
+                | "aiff"
+                | "aif"
+                | "ogg"
+                | "oga"
+                | "m4a"
+                | "aac"
+                | "opus"
+                | "caf"
+                | "docx"
+                | "pdf"
+                | "md"
+                | "markdown"
+                | "html"
+                | "htm"
+                | "txt"
+                | "idml"
+                | "indd"
+                | "epub"
+                | "pptx"
+                | "svg"
+                | "eps"
+                | "ai"
+                | "wmf"
+                | "vectorcraft"
+                | "stl"
+                | "obj"
+                | "step"
+                | "stp"
+                | "glb"
+                | "gltf"
+                | "ply"
+                | "usdz"
+                | "usdc"
+        );
+        if !supported {
+            return;
+        }
+        let owned_path = path.to_path_buf();
+        let worker_path = owned_path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.pending_universal = Some((owned_path, rx));
+        std::thread::spawn(move || {
+            let loaded = load_universal_worker(&worker_path, &ext);
+            let _ = tx.send(loaded);
+        });
+    }
+
+    fn poll_universal(&mut self, ctx: &egui::Context) {
+        let Some((ref expected_path, ref rx)) = self.pending_universal else { return };
+        match rx.try_recv() {
+            Ok(Some(loaded)) => {
+                if self.source.path() == Some(expected_path.as_path()) || self.active_job_id.is_some() {
+                    self.source.summary = Some(loaded.summary);
+                    self.source.size = Some(loaded.size);
+                    self.source.frame_count = loaded.frame_count;
+                    self.source.fps = loaded.fps;
+                    if let Some(px) = loaded.source_pixels {
+                        self.source.pixels = Some(px);
                     }
-                    let summary = format!("Audio: {} · {}Hz · {} ch · {:.2}s", ext.to_ascii_uppercase(), sample_rate, channels, dur);
-                    self.source.summary = Some(summary.clone());
-                    let frame_count = (dur * 30.0).max(1.0).ceil() as u64;
-                    self.transport.set_media(30.0, frame_count);
-                    self.source.frame_count = frame_count;
-                    self.source.fps = 30.0;
-                    self.source.size = Some((800, 200));
-                    self.universal_media = Some(UniversalMediaState::Audio(AudioPreview {
-                        path: path.to_path_buf(),
-                        format_name: ext.to_ascii_uppercase(),
-                        duration_seconds: dur,
-                        sample_rate,
-                        channels,
-                        waveform_peaks: waveform,
-                        summary,
-                    }));
+                    self.transport.set_media(loaded.fps, loaded.frame_count);
+                    self.universal_media = Some(loaded.media);
+                }
+                self.pending_universal = None;
+                ctx.request_repaint();
+            }
+            Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending_universal = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+
+    fn poll_and_request_pdf(&mut self, ctx: &egui::Context) {
+        if let Some((ref expected_path, expected_page, ref rx)) = self.pending_pdf {
+            match rx.try_recv() {
+                Ok(Some((width, height, rgba))) => {
+                    if let Some(UniversalMediaState::Document(doc)) = &mut self.universal_media
+                        && doc.path == *expected_path
+                        && doc.current_page == expected_page
+                    {
+                        let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
+                        let tex =
+                            ctx.load_texture(format!("pdf-preview-{}-{}", doc.path.display(), expected_page), image, egui::TextureOptions::LINEAR);
+                        doc.cached_texture = Some((expected_page, tex));
+                    }
+                    self.pending_pdf = None;
+                    ctx.request_repaint();
+                }
+                Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pdf_failed_key = Some((expected_path.clone(), expected_page));
+                    self.pending_pdf = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    return;
                 }
             }
-            "docx" | "pdf" | "md" | "markdown" | "html" | "htm" | "txt" | "idml" | "indd" | "epub" | "pptx" => {
-                let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Document".to_string());
-                let bytes = std::fs::read(path).unwrap_or_default();
-                let text_res = std::fs::read_to_string(path);
+        }
 
-                let canvas_res = match ext.as_str() {
-                    "docx" => encodercraft_pipeline::document::DocumentCanvas::from_docx_bytes(&bytes),
-                    "pdf" => encodercraft_pipeline::document::DocumentCanvas::from_pdf_bytes(&bytes),
-                    "md" | "markdown" => {
-                        let text = text_res.as_deref().unwrap_or("");
-                        encodercraft_pipeline::document::DocumentCanvas::from_text(&file_name, text, true)
-                    }
-                    "html" | "htm" => {
-                        let text = text_res.as_deref().unwrap_or("");
-                        encodercraft_pipeline::document::DocumentCanvas::from_html(&file_name, text)
-                    }
-                    "idml" => encodercraft_pipeline::document::DocumentCanvas::from_idml_bytes(&bytes),
-                    "epub" => encodercraft_pipeline::document::DocumentCanvas::from_epub_bytes(&bytes),
-                    "pptx" => encodercraft_pipeline::document::DocumentCanvas::from_pptx_bytes(&bytes),
-                    _ => {
-                        let text = text_res.as_deref().unwrap_or("");
-                        encodercraft_pipeline::document::DocumentCanvas::from_text(&file_name, text, false)
-                    }
-                };
-
-                let mut pages_text = Vec::new();
-                if let Ok(canvas) = canvas_res {
-                    for page in &canvas.pages {
-                        let mut page_lines = Vec::new();
-                        for item in &page.items {
-                            if let encodercraft_pipeline::document::DocumentItem::Text { text, .. } = item {
-                                for line in text.lines() {
-                                    if !line.trim().is_empty() {
-                                        page_lines.push(line.trim().to_string());
-                                    }
-                                }
-                            }
-                        }
-                        if page_lines.is_empty() {
-                            page_lines.push(format!("Page {}", page.page_number));
-                        }
-                        pages_text.push(page_lines);
-                    }
-                } else if let Ok(text) = text_res {
-                    let lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
-                    if !lines.is_empty() {
-                        pages_text.push(lines);
-                    }
-                }
-
-                if pages_text.is_empty() {
-                    pages_text.push(vec![file_name.clone(), format!("Document format: {}", ext.to_ascii_uppercase())]);
-                }
-
-                let mut total_pages = pages_text.len();
-                if ext.as_str() == "pdf"
-                    && let Ok(count) = encodercraft_pipeline::pdf_page_count(&bytes)
-                {
-                    total_pages = total_pages.max(count);
-                }
-                let summary = format!("Document: {} · {} page(s)", ext.to_ascii_uppercase(), total_pages);
-                self.source.summary = Some(summary.clone());
-                self.source.size = Some((612, 792));
-                self.source.frame_count = total_pages as u64;
-                self.source.fps = 1.0;
-                self.transport.set_media(1.0, total_pages as u64);
-                self.universal_media = Some(UniversalMediaState::Document(DocumentPreview {
-                    path: path.to_path_buf(),
-                    title: file_name,
-                    current_page: 0,
-                    total_pages,
-                    pages_text,
-                    summary,
-                    cached_texture: None,
-                }));
-            }
-            "svg" | "eps" | "ai" | "wmf" | "vectorcraft" => {
-                let bytes = std::fs::read(path).unwrap_or_default();
-                let text_res = std::fs::read_to_string(path);
-
-                let canvas_res = match ext.as_str() {
-                    "svg" => {
-                        let text = text_res.as_deref().unwrap_or("");
-                        encodercraft_image_codecs::vector::VectorCanvas::from_svg(text)
-                    }
-                    "eps" => {
-                        let text = text_res.as_deref().unwrap_or("");
-                        encodercraft_image_codecs::vector::VectorCanvas::from_eps(text)
-                    }
-                    "wmf" => encodercraft_image_codecs::vector::VectorCanvas::from_wmf_bytes(&bytes),
-                    "ai" => encodercraft_image_codecs::vector::VectorCanvas::from_ai_or_pdf(&bytes),
-                    "vectorcraft" => encodercraft_image_codecs::vector::VectorCanvas::from_vectorcraft(&bytes),
-                    _ => encodercraft_image_codecs::vector::VectorCanvas::from_svg(text_res.as_deref().unwrap_or("")),
-                };
-
-                let (w, h, elem_count, pixels) = match canvas_res {
-                    Ok(canvas) => {
-                        let rgba = canvas.render_to_rgba8();
-                        let w = canvas.width as f32;
-                        let h = canvas.height as f32;
-                        let count = canvas.paths.len() + canvas.texts.len();
-                        (w, h, count, Some(rgba))
-                    }
-                    Err(_) => (800.0, 600.0, 0, None),
-                };
-
-                let summary = format!("Vector: {} · {:.0}x{:.0} pt · {} elements", ext.to_ascii_uppercase(), w, h, elem_count);
-                self.source.summary = Some(summary.clone());
-                self.source.size = Some((w.max(1.0) as u32, h.max(1.0) as u32));
-                self.source.frame_count = 1;
-                self.source.fps = 1.0;
-                self.transport.set_media(1.0, 1);
-                if let Some(px) = pixels {
-                    let (uw, uh) = ((w.max(1.0).round() as usize).min(2048), (h.max(1.0).round() as usize).min(2048));
-                    self.source.pixels = Some((uw, uh, px));
-                }
-                self.universal_media = Some(UniversalMediaState::Vector(VectorPreview {
-                    path: path.to_path_buf(),
-                    format_name: ext.to_ascii_uppercase(),
-                    width: w,
-                    height: h,
-                    element_count: elem_count,
-                    texture: None,
-                    summary,
-                }));
-            }
-            "stl" | "obj" | "step" | "stp" | "glb" | "gltf" | "ply" | "usdz" | "usdc" => {
-                let bytes = std::fs::read(path).unwrap_or_default();
-                let text_res = std::fs::read_to_string(path);
-
-                let mesh_res = match ext.as_str() {
-                    "stl" => encodercraft_spatial_io::stl::parse_stl(&bytes),
-                    "obj" => {
-                        let text = text_res.as_deref().unwrap_or("");
-                        encodercraft_spatial_io::obj::parse_obj(text)
-                    }
-                    "glb" => encodercraft_spatial_io::gltf::parse_glb(&bytes),
-                    "ply" => encodercraft_spatial_io::ply::parse_ply_binary(&bytes),
-                    "step" | "stp" => {
-                        let text = text_res.as_deref().unwrap_or("");
-                        encodercraft_spatial_io::step::parse_step(text)
-                    }
-                    _ => encodercraft_spatial_io::stl::parse_stl(&bytes),
-                };
-
-                let mesh = mesh_res.unwrap_or_else(|_| encodercraft_spatial_io::TriangleMesh::new("ImportedMesh"));
-                let aabb = mesh.bounding_box().unwrap_or(([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]));
-                let dx = aabb.1[0] - aabb.0[0];
-                let dy = aabb.1[1] - aabb.0[1];
-                let dz = aabb.1[2] - aabb.0[2];
-                let max_extent = dx.max(dy).max(dz).max(0.001);
-                let distance = max_extent * 2.5;
-
-                let vertex_count = mesh.vertices.len();
-                let face_count = mesh.indices.len();
-                let summary = format!("3D Model: {} · {} vertices · {} triangles", ext.to_ascii_uppercase(), vertex_count, face_count);
-                self.source.summary = Some(summary.clone());
-                self.source.size = Some((800, 600));
-                self.source.frame_count = 1;
-                self.source.fps = 1.0;
-                self.transport.set_media(1.0, 1);
-
-                self.universal_media = Some(UniversalMediaState::Spatial3D(Spatial3DPreview {
-                    path: path.to_path_buf(),
-                    format_name: ext.to_ascii_uppercase(),
-                    vertex_count,
-                    face_count,
-                    vertices: mesh.vertices,
-                    faces: mesh.indices,
-                    aabb,
-                    pitch: 0.35,
-                    yaw: 0.55,
-                    distance,
-                    pan: Vec2::ZERO,
-                    wireframe: false,
-                    summary,
-                }));
-            }
-            _ => {}
+        let Some(UniversalMediaState::Document(doc)) = &self.universal_media else { return };
+        let is_pdf = doc.path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        if !is_pdf {
+            return;
+        }
+        let needs_load = match &doc.cached_texture {
+            Some((page_idx, _)) => *page_idx != doc.current_page,
+            None => true,
+        };
+        let key = (doc.path.clone(), doc.current_page);
+        if needs_load && self.pdf_failed_key.as_ref() != Some(&key) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let path_for_thread = key.0.clone();
+            let page_idx = key.1;
+            self.pending_pdf = Some((key.0, key.1, rx));
+            std::thread::spawn(move || {
+                let rendered = encodercraft_core::read_file_bounded(&path_for_thread, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)
+                    .ok()
+                    .and_then(|bytes| encodercraft_pipeline::render_pdf_page_to_rgba(&bytes, page_idx, 960.0).ok());
+                let _ = tx.send(rendered);
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
     }
 
@@ -671,6 +604,8 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
 
     let ctx = ui.ctx().clone();
     state.poll_render();
+    state.poll_universal(&ctx);
+    state.poll_and_request_pdf(&ctx);
     state.handle_keys(&ctx);
     state.source.pump(&ctx, "source", state.transport.position());
     state.output.pump(&ctx, "output", state.transport.position().saturating_sub(state.output_base));
@@ -705,6 +640,14 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
             let aspect = size_px.0.max(1) as f32 / size_px.1.max(1) as f32;
             let canvas_height = (available.x / aspect.max(0.1)).clamp(120.0, 260.0);
             let (rect, response) = ui.allocate_exact_size(Vec2::new(available.x, canvas_height), egui::Sense::click_and_drag());
+            response.widget_info(|| {
+                let label = match state.mode {
+                    PreviewMode::Source => tl!("Source preview monitor"),
+                    PreviewMode::Output => tl!("Output preview monitor"),
+                    PreviewMode::SideBySideSplit => tl!("Side-by-side split preview monitor"),
+                };
+                egui::WidgetInfo::labeled(egui::Role::Image, true, label)
+            });
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 4.0, tokens.bg_panel_darker);
             painter.rect_stroke(rect, 4.0, Stroke::new(1.0, tokens.border_subtle), StrokeKind::Inside);
@@ -722,7 +665,7 @@ pub fn render_preview_panel(ui: &mut Ui, state: &mut PreviewState, job: Option<&
             let inner = rect.shrink(4.0);
             let frame_rect = monitor_geom::view_rect(inner, size_px, state.zoom, state.pan);
             let clip = painter.with_clip_rect(inner);
-            clip.rect_filled(frame_rect, 2.0, Color32::BLACK);
+            clip.rect_filled(frame_rect, 2.0, tokens.canvas_bg);
 
             match state.mode {
                 PreviewMode::Source => {
@@ -825,7 +768,7 @@ fn paint_audio_waveform(
     tokens: &Tokens,
 ) {
     // Studio soundboard background
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(18, 20, 24));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_audio_bg);
 
     let mid_y = frame_rect.center().y;
     // Centerline
@@ -884,7 +827,7 @@ fn paint_document_preview(
     tokens: &Tokens,
 ) {
     // Backdrop
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(26, 28, 32));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_doc_bg);
 
     // Synchronize page with transport
     if doc.total_pages > 0 {
@@ -903,23 +846,6 @@ fn paint_document_preview(
         ctx.request_repaint();
     }
 
-    let is_pdf = doc.path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    if is_pdf {
-        let needs_load = match &doc.cached_texture {
-            Some((page_idx, _)) => *page_idx != doc.current_page,
-            None => true,
-        };
-        if needs_load
-            && let Ok(bytes) = std::fs::read(&doc.path)
-            && let Ok((width, height, rgba)) = encodercraft_pipeline::render_pdf_page_to_rgba(&bytes, doc.current_page, 960.0)
-        {
-            let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
-            let tex = ctx.load_texture(format!("pdf-preview-{}-{}", doc.path.display(), doc.current_page), image, egui::TextureOptions::LINEAR);
-            doc.cached_texture = Some((doc.current_page, tex));
-            ctx.request_repaint();
-        }
-    }
-
     if let Some((page_idx, ref tex)) = doc.cached_texture
         && page_idx == doc.current_page
     {
@@ -930,10 +856,10 @@ fn paint_document_preview(
         let paper_rect = Rect::from_center_size(frame_rect.center() - Vec2::new(0.0, 6.0), Vec2::new(paper_w, paper_h));
 
         let shadow_rect = paper_rect.translate(Vec2::new(2.0, 3.0));
-        painter.rect_filled(shadow_rect, 2.0, Color32::from_black_alpha(80));
+        painter.rect_filled(shadow_rect, 2.0, tokens.canvas_shadow);
 
         painter.image(tex.id(), paper_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-        painter.rect_stroke(paper_rect, 1.0, Stroke::new(1.0, Color32::from_rgb(100, 105, 115)), StrokeKind::Outside);
+        painter.rect_stroke(paper_rect, 1.0, Stroke::new(1.0, tokens.canvas_paper_border), StrokeKind::Outside);
 
         painter.text(
             Pos2::new(paper_rect.center().x, frame_rect.bottom() - 12.0),
@@ -955,11 +881,11 @@ fn paint_document_preview(
 
     // Drop shadow
     let shadow_rect = paper_rect.translate(Vec2::new(2.0, 3.0));
-    painter.rect_filled(shadow_rect, 2.0, Color32::from_black_alpha(80));
+    painter.rect_filled(shadow_rect, 2.0, tokens.canvas_shadow);
 
     // Paper background
-    painter.rect_filled(paper_rect, 2.0, Color32::from_rgb(248, 248, 250));
-    painter.rect_stroke(paper_rect, 2.0, Stroke::new(1.0, Color32::from_rgb(190, 192, 198)), StrokeKind::Outside);
+    painter.rect_filled(paper_rect, 2.0, tokens.canvas_paper);
+    painter.rect_stroke(paper_rect, 2.0, Stroke::new(1.0, tokens.canvas_paper_border), StrokeKind::Outside);
 
     // Document header bar
     let header_y = paper_rect.top() + 16.0;
@@ -968,11 +894,11 @@ fn paint_document_preview(
         egui::Align2::LEFT_TOP,
         &doc.title,
         egui::FontId::proportional(12.0),
-        Color32::from_rgb(20, 22, 28),
+        tokens.canvas_paper_text,
     );
     painter.line_segment(
         [Pos2::new(paper_rect.left() + 14.0, header_y + 18.0), Pos2::new(paper_rect.right() - 14.0, header_y + 18.0)],
-        Stroke::new(1.0, Color32::from_rgb(215, 218, 224)),
+        Stroke::new(1.0, tokens.canvas_paper_border),
     );
 
     // Page text lines
@@ -991,7 +917,7 @@ fn paint_document_preview(
                 egui::Align2::LEFT_TOP,
                 truncated,
                 egui::FontId::proportional(10.5),
-                Color32::from_rgb(45, 48, 55),
+                tokens.canvas_paper_text,
             );
             y += line_height;
             if y > paper_rect.bottom() - 25.0 {
@@ -1006,19 +932,16 @@ fn paint_document_preview(
         egui::Align2::CENTER_CENTER,
         crate::i18n::fill("Page {current} of {total}", &[("current", &(doc.current_page + 1).to_string()), ("total", &doc.total_pages.to_string())]),
         egui::FontId::proportional(10.0),
-        Color32::from_rgb(110, 115, 125),
+        tokens.canvas_paper_text_dim,
     );
 }
 
 fn paint_vector_preview(ctx: &egui::Context, painter: &egui::Painter, frame_rect: Rect, vec_prev: &mut VectorPreview, tokens: &Tokens) {
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(24, 25, 28));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_vector_bg);
 
     if vec_prev.texture.is_none()
-        && let Ok(canvas) = encodercraft_image_codecs::vector::VectorCanvas::from_svg(&std::fs::read_to_string(&vec_prev.path).unwrap_or_default())
+        && let Some((w, h, rgba)) = vec_prev.vector_pixels.take()
     {
-        let rgba = canvas.render_to_rgba8();
-        let w = (canvas.width.max(1.0).round() as usize).min(2048);
-        let h = (canvas.height.max(1.0).round() as usize).min(2048);
         let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
         vec_prev.texture = Some(ctx.load_texture("vector-preview", img, egui::TextureOptions::LINEAR));
     }
@@ -1065,7 +988,7 @@ fn paint_3d_viewport(painter: &egui::Painter, frame_rect: Rect, response: &egui:
     }
 
     // Viewport background
-    painter.rect_filled(frame_rect, 2.0, Color32::from_rgb(18, 19, 22));
+    painter.rect_filled(frame_rect, 2.0, tokens.canvas_3d_bg);
 
     let center_x = (spatial.aabb.0[0] + spatial.aabb.1[0]) * 0.5;
     let center_y = (spatial.aabb.0[1] + spatial.aabb.1[1]) * 0.5;
@@ -1096,10 +1019,10 @@ fn paint_3d_viewport(painter: &egui::Painter, frame_rect: Rect, response: &egui:
             Some(Pos2::new(screen_center.x + x1 * inv_z * fov, screen_center.y - y2 * inv_z * fov))
         };
         if let (Some(p1), Some(p2)) = (project_pt(coord, -grid_size), project_pt(coord, grid_size)) {
-            painter.line_segment([p1, p2], Stroke::new(1.0, Color32::from_rgb(35, 38, 44)));
+            painter.line_segment([p1, p2], Stroke::new(1.0, tokens.canvas_grid));
         }
         if let (Some(p1), Some(p2)) = (project_pt(-grid_size, coord), project_pt(grid_size, coord)) {
-            painter.line_segment([p1, p2], Stroke::new(1.0, Color32::from_rgb(35, 38, 44)));
+            painter.line_segment([p1, p2], Stroke::new(1.0, tokens.canvas_grid));
         }
     }
 
@@ -1218,7 +1141,7 @@ fn paint_output(painter: &egui::Painter, frame_rect: Rect, state: &PreviewState,
 }
 
 fn paint_overlays(painter: &egui::Painter, frame: Rect, state: &PreviewState, tokens: &Tokens) {
-    let stroke = Stroke::new(1.0, Color32::from_white_alpha(150));
+    let stroke = Stroke::new(1.0, tokens.canvas_overlay_line.gamma_multiply(0.6));
     if state.safe_margins {
         painter.rect_stroke(monitor_geom::safe_rect(frame, ACTION_SAFE), 0.0, stroke, StrokeKind::Inside);
         painter.rect_stroke(monitor_geom::safe_rect(frame, TITLE_SAFE), 0.0, stroke, StrokeKind::Inside);
@@ -1366,19 +1289,225 @@ fn transport_bar(ui: &mut Ui, state: &mut PreviewState, tokens: &Tokens) {
             ui.label(RichText::new(crate::i18n::fill("Out: {frame}", &[("frame", &outp.to_string())])).small().color(tokens.text_dim));
         }
         ui.separator();
-        let mute_icon = if state.transport.muted { icons::Icon::Mute } else { icons::Icon::Speaker };
-        let mute_tooltip = if state.transport.muted { tl!("Unmute Audio") } else { tl!("Mute Audio") };
-        if icons::button(ui, mute_icon, 20.0, state.transport.muted, tokens, mute_tooltip).clicked() {
-            state.transport.toggle_mute();
-        }
-        let mut vol_display = if state.transport.muted { 0.0 } else { state.transport.volume };
-        if ui.add_sized([60.0, 18.0], egui::Slider::new(&mut vol_display, 0.0..=1.0).show_value(false)).changed() {
-            state.transport.set_volume(vol_display);
-            if state.transport.muted && vol_display > 0.0 {
-                state.transport.muted = false;
-            }
-        }
+        ui.add_enabled_ui(false, |ui| {
+            let mute_icon = if state.transport.muted { icons::Icon::Mute } else { icons::Icon::Speaker };
+            let _ = icons::button(ui, mute_icon, 20.0, state.transport.muted, tokens, tl!("Audio playback unavailable"));
+            let mut vol_display = 0.0_f32;
+            let _ = ui.add_sized([60.0, 18.0], egui::Slider::new(&mut vol_display, 0.0..=1.0).show_value(false));
+        })
+        .response
+        .on_disabled_hover_text(tl!("Live audio playback is not yet implemented in the Preview Monitor."));
     });
+}
+
+/// Decodes audio, document, vector, or 3D preview payloads on a background worker thread.
+fn load_universal_worker(path: &std::path::Path, ext: &str) -> Option<LoadedUniversal> {
+    match ext {
+        "wav" | "mp3" | "flac" | "aiff" | "aif" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "caf" => {
+            let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES).ok()?;
+            let buffer = encodercraft_audio_dsp::io::decode_audio(&bytes).ok()?;
+            let sample_rate = buffer.sample_rate;
+            let channels = buffer.channel_count() as u16;
+            let dur = buffer.samples_per_channel() as f64 / buffer.sample_rate.max(1) as f64;
+            let planar = buffer.into_planar_channels();
+            let samples = planar.first().cloned().unwrap_or_default();
+            let peaks_overview = craft_audio::peaks::Peaks::build(&samples);
+            let num_points = 256;
+            let mut waveform = Vec::with_capacity(num_points);
+            let total_samples = samples.len();
+            if total_samples > 0 {
+                let step = total_samples as f32 / num_points as f32;
+                for i in 0..num_points {
+                    let start = (i as f32 * step) as usize;
+                    let end = (((i + 1) as f32 * step) as usize).min(total_samples);
+                    let (min, max) = peaks_overview.minmax(&samples, start, end);
+                    waveform.push(max.abs().max(min.abs()).clamp(0.0, 1.0));
+                }
+            }
+            let summary = format!("Audio: {} · {}Hz · {} ch · {:.2}s", ext.to_ascii_uppercase(), sample_rate, channels, dur);
+            let frame_count = (dur * 30.0).max(1.0).ceil() as u64;
+            Some(LoadedUniversal {
+                summary: summary.clone(),
+                size: (800, 200),
+                frame_count,
+                fps: 30.0,
+                source_pixels: None,
+                media: UniversalMediaState::Audio(AudioPreview {
+                    path: path.to_path_buf(),
+                    format_name: ext.to_ascii_uppercase(),
+                    duration_seconds: dur,
+                    sample_rate,
+                    channels,
+                    waveform_peaks: waveform,
+                    summary,
+                }),
+            })
+        }
+        "docx" | "pdf" | "md" | "markdown" | "html" | "htm" | "txt" | "idml" | "indd" | "epub" | "pptx" => {
+            let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Document".to_string());
+            let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES).unwrap_or_default();
+            let text_res = std::str::from_utf8(&bytes);
+
+            let canvas_res = match ext {
+                "docx" => encodercraft_pipeline::document::DocumentCanvas::from_docx_bytes(&bytes),
+                "pdf" => encodercraft_pipeline::document::DocumentCanvas::from_pdf_bytes(&bytes),
+                "md" | "markdown" => encodercraft_pipeline::document::DocumentCanvas::from_text(&file_name, text_res.unwrap_or(""), true),
+                "html" | "htm" => encodercraft_pipeline::document::DocumentCanvas::from_html(&file_name, text_res.unwrap_or("")),
+                "idml" => encodercraft_pipeline::document::DocumentCanvas::from_idml_bytes(&bytes),
+                "epub" => encodercraft_pipeline::document::DocumentCanvas::from_epub_bytes(&bytes),
+                "pptx" => encodercraft_pipeline::document::DocumentCanvas::from_pptx_bytes(&bytes),
+                _ => encodercraft_pipeline::document::DocumentCanvas::from_text(&file_name, text_res.unwrap_or(""), false),
+            };
+
+            let mut pages_text = Vec::new();
+            if let Ok(canvas) = canvas_res {
+                for page in &canvas.pages {
+                    let mut page_lines = Vec::new();
+                    for item in &page.items {
+                        if let encodercraft_pipeline::document::DocumentItem::Text { text, .. } = item {
+                            for line in text.lines() {
+                                if !line.trim().is_empty() {
+                                    page_lines.push(line.trim().to_string());
+                                }
+                            }
+                        }
+                    }
+                    if page_lines.is_empty() {
+                        page_lines.push(format!("Page {}", page.page_number));
+                    }
+                    pages_text.push(page_lines);
+                }
+            } else if let Ok(text) = text_res {
+                let lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
+                if !lines.is_empty() {
+                    pages_text.push(lines);
+                }
+            }
+
+            if pages_text.is_empty() {
+                pages_text.push(vec![file_name.clone(), format!("Document format: {}", ext.to_ascii_uppercase())]);
+            }
+
+            let mut total_pages = pages_text.len();
+            if ext == "pdf"
+                && let Ok(count) = encodercraft_pipeline::pdf_page_count(&bytes)
+            {
+                total_pages = total_pages.max(count);
+            }
+            let summary = format!("Document: {} · {} page(s)", ext.to_ascii_uppercase(), total_pages);
+            Some(LoadedUniversal {
+                summary: summary.clone(),
+                size: (612, 792),
+                frame_count: total_pages as u64,
+                fps: 1.0,
+                source_pixels: None,
+                media: UniversalMediaState::Document(DocumentPreview {
+                    path: path.to_path_buf(),
+                    title: file_name,
+                    current_page: 0,
+                    total_pages,
+                    pages_text,
+                    summary,
+                    cached_texture: None,
+                }),
+            })
+        }
+        "svg" | "eps" | "ai" | "wmf" | "vectorcraft" => {
+            let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES).unwrap_or_default();
+            let text_res = std::str::from_utf8(&bytes);
+
+            let canvas_res = match ext {
+                "svg" => encodercraft_image_codecs::vector::VectorCanvas::from_svg(text_res.unwrap_or("")),
+                "eps" => encodercraft_image_codecs::vector::VectorCanvas::from_eps(text_res.unwrap_or("")),
+                "wmf" => encodercraft_image_codecs::vector::VectorCanvas::from_wmf_bytes(&bytes),
+                "ai" => encodercraft_image_codecs::vector::VectorCanvas::from_ai_or_pdf(&bytes),
+                "vectorcraft" => encodercraft_image_codecs::vector::VectorCanvas::from_vectorcraft(&bytes),
+                _ => encodercraft_image_codecs::vector::VectorCanvas::from_svg(text_res.unwrap_or("")),
+            };
+
+            let (w, h, elem_count, pixels) = match canvas_res {
+                Ok(canvas) => {
+                    let rgba = canvas.render_to_rgba8();
+                    let w = canvas.width as f32;
+                    let h = canvas.height as f32;
+                    let count = canvas.paths.len() + canvas.texts.len();
+                    (w, h, count, Some(rgba))
+                }
+                Err(_) => (800.0, 600.0, 0, None),
+            };
+
+            let summary = format!("Vector: {} · {:.0}x{:.0} pt · {} elements", ext.to_ascii_uppercase(), w, h, elem_count);
+            let uw = (w.max(1.0).round() as usize).min(2048);
+            let uh = (h.max(1.0).round() as usize).min(2048);
+            let source_pixels = pixels.as_ref().map(|px| (uw, uh, px.clone()));
+            let vector_pixels = pixels.map(|px| (uw, uh, px));
+            Some(LoadedUniversal {
+                summary: summary.clone(),
+                size: (w.max(1.0) as u32, h.max(1.0) as u32),
+                frame_count: 1,
+                fps: 1.0,
+                source_pixels,
+                media: UniversalMediaState::Vector(VectorPreview {
+                    path: path.to_path_buf(),
+                    format_name: ext.to_ascii_uppercase(),
+                    width: w,
+                    height: h,
+                    element_count: elem_count,
+                    texture: None,
+                    vector_pixels,
+                    summary,
+                }),
+            })
+        }
+        "stl" | "obj" | "step" | "stp" | "glb" | "gltf" | "ply" | "usdz" | "usdc" => {
+            let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES).unwrap_or_default();
+            let text_res = std::str::from_utf8(&bytes);
+
+            let mesh_res = match ext {
+                "stl" => encodercraft_spatial_io::stl::parse_stl(&bytes),
+                "obj" => encodercraft_spatial_io::obj::parse_obj(text_res.unwrap_or("")),
+                "glb" => encodercraft_spatial_io::gltf::parse_glb(&bytes),
+                "ply" => encodercraft_spatial_io::ply::parse_ply_binary(&bytes),
+                "step" | "stp" => encodercraft_spatial_io::step::parse_step(text_res.unwrap_or("")),
+                _ => encodercraft_spatial_io::stl::parse_stl(&bytes),
+            };
+
+            let mesh = mesh_res.unwrap_or_else(|_| encodercraft_spatial_io::TriangleMesh::new("ImportedMesh"));
+            let aabb = mesh.bounding_box().unwrap_or(([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]));
+            let dx = aabb.1[0] - aabb.0[0];
+            let dy = aabb.1[1] - aabb.0[1];
+            let dz = aabb.1[2] - aabb.0[2];
+            let max_extent = dx.max(dy).max(dz).max(0.001);
+            let distance = max_extent * 2.5;
+
+            let vertex_count = mesh.vertices.len();
+            let face_count = mesh.indices.len();
+            let summary = format!("3D Model: {} · {} vertices · {} triangles", ext.to_ascii_uppercase(), vertex_count, face_count);
+            Some(LoadedUniversal {
+                summary: summary.clone(),
+                size: (800, 600),
+                frame_count: 1,
+                fps: 1.0,
+                source_pixels: None,
+                media: UniversalMediaState::Spatial3D(Spatial3DPreview {
+                    path: path.to_path_buf(),
+                    format_name: ext.to_ascii_uppercase(),
+                    vertex_count,
+                    face_count,
+                    vertices: mesh.vertices,
+                    faces: mesh.indices,
+                    aabb,
+                    pitch: 0.35,
+                    yaw: 0.55,
+                    distance,
+                    pan: Vec2::ZERO,
+                    wireframe: false,
+                    summary,
+                }),
+            })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1482,6 +1611,18 @@ mod tests {
         assert!(dir.path().join("input_encoded.png").is_file(), "GUI queue did not produce its output");
     }
 
+    fn wait_for_universal(state: &mut PreviewState) {
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state.universal_media.is_none() && std::time::Instant::now() < deadline {
+            state.poll_universal(&ctx);
+            if state.universal_media.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn test_universal_document_preview() {
         let dir = tempfile::tempdir().unwrap();
@@ -1500,6 +1641,7 @@ mod tests {
 
         let mut state = PreviewState::default();
         state.select(&job);
+        wait_for_universal(&mut state);
 
         assert!(state.universal_media.is_some());
         if let Some(UniversalMediaState::Document(mut doc)) = state.universal_media.clone() {
@@ -1540,6 +1682,7 @@ mod tests {
 
         let mut state = PreviewState::default();
         state.select(&job);
+        wait_for_universal(&mut state);
 
         assert!(state.universal_media.is_some());
         if let Some(UniversalMediaState::Vector(vec)) = &state.universal_media {
@@ -1578,6 +1721,7 @@ mod tests {
 
         let mut state = PreviewState::default();
         state.select(&job);
+        wait_for_universal(&mut state);
 
         assert!(state.universal_media.is_some());
         if let Some(UniversalMediaState::Spatial3D(spatial)) = &mut state.universal_media {
@@ -1622,6 +1766,7 @@ mod tests {
 
         let mut state = PreviewState::default();
         state.select(&job);
+        wait_for_universal(&mut state);
 
         assert!(state.universal_media.is_some());
         if let Some(UniversalMediaState::Audio(audio)) = &state.universal_media {

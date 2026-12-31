@@ -197,8 +197,14 @@ impl Tools for BridgeTools {
                 let Some(command) = args.get("command_id").and_then(Value::as_str) else {
                     return text_result("missing required argument 'command_id'", true);
                 };
-                let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
-                if let Err(error) = self.roots.check_command_params(command, &params) {
+                if matches!(command, "preset.create" | "preset.delete" | "preset.import") {
+                    return text_result(
+                        format!("command '{command}' modifies host presets outside automation roots and is not permitted over MCP bridge"),
+                        true,
+                    );
+                }
+                let mut params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+                if let Err(error) = self.roots.sanitize_command_params(command, &mut params) {
                     return text_result(error.to_string(), true);
                 }
                 self.bridge.call("command", &json!({ "command": command, "params": params }))
@@ -282,6 +288,49 @@ mod tests {
         let params = json!({ "path": outside.path().join("out.json").to_string_lossy() });
         let result = tools.call("encodercraft_execute_command", &json!({ "command_id": "preset.export", "params": params }));
         assert_eq!(result["isError"], true, "{result}");
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err(), "the bridge connected to the window");
+    }
+
+    /// A relative path inside the roots is rewritten to its canonical absolute path before going over the bridge.
+    #[test]
+    fn a_relative_path_is_canonicalized_before_reaching_the_window() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let window = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let mut writer = stream;
+            writeln!(writer, "{}", json!({ "id": request["id"], "ok": true, "result": { "exportedCount": 0 } })).unwrap();
+            let mut rest = Vec::new();
+            let _ = reader.read_to_end(&mut rest);
+            request
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let expected = std::fs::canonicalize(dir.path()).unwrap().join("out.json");
+        let mut tools =
+            BridgeTools { bridge: Bridge::new(&address, Some(TOKEN)).unwrap(), roots: roots(dir.path()), commands: CommandRegistry::new() };
+        let result = tools.call("encodercraft_execute_command", &json!({ "command_id": "preset.export", "params": { "path": "out.json" } }));
+        assert!(result.get("isError").is_none(), "{result}");
+        drop(tools);
+        let request = window.join().unwrap();
+        assert_eq!(request["params"]["params"]["path"], expected.to_string_lossy().as_ref());
+    }
+
+    #[test]
+    fn bridge_refuses_host_preset_mutations() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let dir = tempfile::tempdir().unwrap();
+        let mut tools =
+            BridgeTools { bridge: Bridge::new(&address, Some(TOKEN)).unwrap(), roots: roots(dir.path()), commands: CommandRegistry::new() };
+        for cmd in ["preset.create", "preset.delete", "preset.import"] {
+            let result = tools.call("encodercraft_execute_command", &json!({ "command_id": cmd, "params": {} }));
+            assert_eq!(result["isError"], true, "{cmd}: {result}");
+        }
         listener.set_nonblocking(true).unwrap();
         assert!(listener.accept().is_err(), "the bridge connected to the window");
     }

@@ -42,6 +42,9 @@ proptest! {
             post_action: PostProcessAction::DeleteSource,
             settle_delay_ms: settle_delay,
             enabled,
+            recursive: false,
+            include_extensions: Vec::new(),
+            ignore_patterns: Vec::new(),
         };
 
         let json = serde_json::to_string(&cfg).unwrap();

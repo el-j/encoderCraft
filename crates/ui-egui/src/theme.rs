@@ -71,6 +71,34 @@ pub struct Tokens {
     pub status_failed: Color32,
     pub status_paused: Color32,
     pub status_cancelled: Color32,
+    pub warning: Color32,
+    pub close_danger: Color32,
+    pub close_danger_ink: Color32,
+    pub canvas_bg: Color32,
+    pub canvas_audio_bg: Color32,
+    pub canvas_doc_bg: Color32,
+    pub canvas_vector_bg: Color32,
+    pub canvas_3d_bg: Color32,
+    pub canvas_grid: Color32,
+    pub canvas_overlay_mask: Color32,
+    pub canvas_overlay_line: Color32,
+    pub canvas_paper: Color32,
+    pub canvas_paper_border: Color32,
+    pub canvas_paper_text: Color32,
+    pub canvas_paper_text_dim: Color32,
+    pub canvas_shadow: Color32,
+    pub badge_timecode: Color32,
+    pub badge_name: Color32,
+    pub badge_watermark: Color32,
+    pub badge_limiter: Color32,
+    pub badge_conform: Color32,
+    pub media_video: Color32,
+    pub media_audio: Color32,
+    pub media_image: Color32,
+    pub media_document: Color32,
+    pub media_spatial: Color32,
+    pub media_sequence: Color32,
+    pub media_badge_fg: Color32,
     pub icon: Color32,
     pub icon_active: Color32,
     pub hover: Color32,
@@ -111,6 +139,35 @@ impl Tokens {
             status_failed: Color32::from_rgb(255, 69, 58),
             status_paused: Color32::from_rgb(175, 82, 222),
             status_cancelled: Color32::from_rgb(100, 100, 110),
+            warning: Color32::from_rgb(232, 160, 48),
+            close_danger: Color32::from_rgb(196, 20, 36),
+            close_danger_ink: Color32::WHITE,
+            canvas_bg: Color32::BLACK,
+            canvas_audio_bg: Color32::from_rgb(18, 20, 24),
+            canvas_doc_bg: Color32::from_rgb(26, 28, 32),
+            canvas_vector_bg: Color32::from_rgb(24, 25, 28),
+            canvas_3d_bg: Color32::from_rgb(18, 19, 22),
+            canvas_grid: Color32::from_rgb(35, 38, 44),
+            canvas_overlay_mask: Color32::from_black_alpha(150),
+            canvas_overlay_line: Color32::WHITE,
+            canvas_paper: Color32::from_rgb(248, 248, 250),
+            canvas_paper_border: Color32::from_rgb(190, 192, 198),
+            canvas_paper_text: Color32::from_rgb(20, 22, 28),
+            canvas_paper_text_dim: Color32::from_rgb(90, 96, 106),
+            canvas_shadow: Color32::from_black_alpha(80),
+            badge_timecode: Color32::from_rgb(255, 200, 50),
+            badge_name: Color32::from_rgb(100, 220, 255),
+            badge_watermark: Color32::from_rgb(200, 255, 100),
+            badge_limiter: Color32::from_rgb(255, 120, 120),
+            badge_conform: Color32::from_rgb(200, 150, 255),
+            // Solid badge fills tuned for >= 4.5:1 contrast with white text.
+            media_video: Color32::from_rgb(12, 102, 204),
+            media_audio: Color32::from_rgb(26, 118, 46),
+            media_image: Color32::from_rgb(138, 86, 0),
+            media_document: Color32::from_rgb(112, 62, 196),
+            media_spatial: Color32::from_rgb(22, 112, 124),
+            media_sequence: Color32::from_rgb(142, 42, 148),
+            media_badge_fg: Color32::WHITE,
             icon: Color32::from_rgb(180, 180, 190),
             icon_active: Color32::from_rgb(14, 134, 255),
             hover: Color32::from_rgb(52, 52, 58),
@@ -146,6 +203,34 @@ impl Tokens {
             status_failed: Color32::RED,
             status_paused: Color32::from_rgb(255, 180, 255),
             status_cancelled: Color32::GRAY,
+            warning: Color32::YELLOW,
+            close_danger: Color32::from_rgb(196, 0, 24),
+            close_danger_ink: Color32::WHITE,
+            canvas_bg: Color32::BLACK,
+            canvas_audio_bg: Color32::BLACK,
+            canvas_doc_bg: Color32::BLACK,
+            canvas_vector_bg: Color32::BLACK,
+            canvas_3d_bg: Color32::BLACK,
+            canvas_grid: Color32::from_rgb(90, 90, 90),
+            canvas_overlay_mask: Color32::from_black_alpha(190),
+            canvas_overlay_line: Color32::YELLOW,
+            canvas_paper: Color32::WHITE,
+            canvas_paper_border: Color32::BLACK,
+            canvas_paper_text: Color32::BLACK,
+            canvas_paper_text_dim: Color32::from_rgb(40, 40, 40),
+            canvas_shadow: Color32::from_black_alpha(120),
+            badge_timecode: Color32::YELLOW,
+            badge_name: Color32::from_rgb(120, 240, 255),
+            badge_watermark: Color32::from_rgb(160, 255, 120),
+            badge_limiter: Color32::from_rgb(255, 120, 120),
+            badge_conform: Color32::from_rgb(255, 180, 255),
+            media_video: Color32::from_rgb(0, 74, 173),
+            media_audio: Color32::from_rgb(0, 100, 32),
+            media_image: Color32::from_rgb(120, 72, 0),
+            media_document: Color32::from_rgb(88, 36, 172),
+            media_spatial: Color32::from_rgb(0, 96, 108),
+            media_sequence: Color32::from_rgb(128, 16, 128),
+            media_badge_fg: Color32::WHITE,
             icon: Color32::WHITE,
             icon_active: Color32::YELLOW,
             hover: Color32::from_rgb(40, 40, 40),
@@ -181,6 +266,34 @@ impl Tokens {
             status_failed: Color32::from_rgb(255, 69, 58),
             status_paused: Color32::from_rgb(175, 82, 222),
             status_cancelled: Color32::from_rgb(100, 100, 110),
+            warning: Color32::from_rgb(232, 160, 48),
+            close_danger: Color32::from_rgb(196, 20, 36),
+            close_danger_ink: Color32::WHITE,
+            canvas_bg: Color32::BLACK,
+            canvas_audio_bg: Color32::from_rgb(18, 20, 24),
+            canvas_doc_bg: Color32::from_rgb(28, 30, 35),
+            canvas_vector_bg: Color32::from_rgb(24, 25, 28),
+            canvas_3d_bg: Color32::from_rgb(20, 21, 24),
+            canvas_grid: Color32::from_rgb(42, 45, 52),
+            canvas_overlay_mask: Color32::from_black_alpha(150),
+            canvas_overlay_line: Color32::WHITE,
+            canvas_paper: Color32::from_rgb(248, 248, 250),
+            canvas_paper_border: Color32::from_rgb(190, 192, 198),
+            canvas_paper_text: Color32::from_rgb(20, 22, 28),
+            canvas_paper_text_dim: Color32::from_rgb(90, 96, 106),
+            canvas_shadow: Color32::from_black_alpha(80),
+            badge_timecode: Color32::from_rgb(255, 200, 50),
+            badge_name: Color32::from_rgb(100, 220, 255),
+            badge_watermark: Color32::from_rgb(200, 255, 100),
+            badge_limiter: Color32::from_rgb(255, 120, 120),
+            badge_conform: Color32::from_rgb(200, 150, 255),
+            media_video: Color32::from_rgb(12, 102, 204),
+            media_audio: Color32::from_rgb(26, 118, 46),
+            media_image: Color32::from_rgb(138, 86, 0),
+            media_document: Color32::from_rgb(112, 62, 196),
+            media_spatial: Color32::from_rgb(22, 112, 124),
+            media_sequence: Color32::from_rgb(142, 42, 148),
+            media_badge_fg: Color32::WHITE,
             icon: Color32::from_rgb(190, 190, 200),
             icon_active: Color32::from_rgb(14, 134, 255),
             hover: Color32::from_rgb(58, 58, 64),
@@ -203,9 +316,47 @@ impl Tokens {
         d.bg_surface = Color32::from_rgb(245, 245, 250);
         d.border_subtle = Color32::from_rgb(210, 210, 220);
         d.text_primary = Color32::from_rgb(20, 20, 25);
-        d.text_secondary = Color32::from_rgb(80, 80, 90);
-        d.text_dim = Color32::from_rgb(130, 130, 140);
+        d.text_secondary = Color32::from_rgb(72, 72, 82);
+        d.text_dim = Color32::from_rgb(100, 100, 112);
+        d.warning = Color32::from_rgb(146, 84, 0);
+        d.canvas_bg = Color32::from_rgb(28, 30, 34);
+        d.canvas_doc_bg = Color32::from_rgb(226, 228, 234);
+        d.canvas_vector_bg = Color32::from_rgb(232, 234, 240);
+        d.canvas_audio_bg = Color32::from_rgb(24, 26, 30);
+        d.canvas_3d_bg = Color32::from_rgb(32, 34, 40);
+        d.badge_timecode = Color32::from_rgb(255, 200, 50);
+        d.badge_name = Color32::from_rgb(100, 220, 255);
+        d.badge_watermark = Color32::from_rgb(200, 255, 100);
+        d.badge_limiter = Color32::from_rgb(255, 120, 120);
+        d.badge_conform = Color32::from_rgb(200, 150, 255);
+        d.icon = Color32::from_rgb(56, 56, 68);
+        d.hover = Color32::from_rgb(220, 222, 230);
+        d.pressed = Color32::from_rgb(202, 205, 216);
         d
+    }
+
+    /// Semantic accent color for a sibling ArtCraft application label.
+    pub fn app_accent(&self, app_name: &str) -> Color32 {
+        match app_name.to_lowercase().as_str() {
+            s if s.contains("film") => Color32::from_rgb(99, 102, 241),
+            s if s.contains("effect") => Color32::from_rgb(168, 85, 247),
+            s if s.contains("sound") => Color32::from_rgb(34, 197, 94),
+            s if s.contains("photo") => Color32::from_rgb(59, 130, 246),
+            s if s.contains("vector") => Color32::from_rgb(249, 115, 22),
+            s if s.contains("design") => Color32::from_rgb(236, 72, 153),
+            s if s.contains("pdf") => Color32::from_rgb(239, 68, 68),
+            s if s.contains("fig") => Color32::from_rgb(20, 184, 166),
+            s if s.contains("cad") => Color32::from_rgb(6, 182, 212),
+            s if s.contains("deck") => Color32::from_rgb(245, 158, 11),
+            s if s.contains("solid") => Color32::from_rgb(14, 165, 233),
+            s if s.contains("word") => Color32::from_rgb(37, 99, 235),
+            s if s.contains("texture") => Color32::from_rgb(217, 119, 6),
+            s if s.contains("material") => Color32::from_rgb(180, 83, 9),
+            s if s.contains("ani") => Color32::from_rgb(244, 63, 94),
+            s if s.contains("grid") => Color32::from_rgb(16, 185, 129),
+            s if s.contains("light") => Color32::from_rgb(139, 92, 246),
+            _ => self.text_dim,
+        }
     }
 
     pub fn for_brightness(b: Brightness) -> Self {
@@ -218,6 +369,21 @@ impl Tokens {
             Brightness::System => Self::dark(),
         }
     }
+}
+
+/// Computes the WCAG 2.1 contrast ratio between two opaque colors (range `1.0..=21.0`).
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| -> f32 {
+        let lin = |ch: u8| -> f32 {
+            let s = f32::from(ch) / 255.0;
+            if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let la = lum(a);
+    let lb = lum(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 /// Applies theme tokens to the egui Context.
@@ -382,5 +548,30 @@ mod tests {
         output.textures_delta.clear();
         assert!(rtl_positions[0] > rtl_positions[1], "RTL vertical scope must preserve horizontal mirroring: {rtl_positions:?}");
         assert!(ltr_positions[0] < ltr_positions[1], "LTR vertical scope must preserve left-to-right order: {ltr_positions:?}");
+    }
+
+    #[test]
+    fn theme_badge_and_text_contrast_meets_wcag() {
+        for (name, t) in
+            [("dark", Tokens::dark()), ("medium_dark", Tokens::medium_dark()), ("light", Tokens::light()), ("high_contrast", Tokens::high_contrast())]
+        {
+            let text_cr = contrast_ratio(t.text_primary, t.bg_panel);
+            assert!(text_cr >= 4.5, "{name} text_primary/bg_panel contrast {text_cr:.2} < 4.5");
+            let paper_cr = contrast_ratio(t.canvas_paper_text, t.canvas_paper);
+            assert!(paper_cr >= 4.5, "{name} canvas_paper_text/canvas_paper contrast {paper_cr:.2} < 4.5");
+            let close_cr = contrast_ratio(t.close_danger_ink, t.close_danger);
+            assert!(close_cr >= 4.5, "{name} close_danger_ink/close_danger contrast {close_cr:.2} < 4.5");
+            for (badge, bg) in [
+                ("VID", t.media_video),
+                ("AUD", t.media_audio),
+                ("IMG", t.media_image),
+                ("DOC", t.media_document),
+                ("3D", t.media_spatial),
+                ("SEQ", t.media_sequence),
+            ] {
+                let cr = contrast_ratio(t.media_badge_fg, bg);
+                assert!(cr >= 4.5, "{name} badge {badge} contrast {cr:.2} < 4.5");
+            }
+        }
     }
 }

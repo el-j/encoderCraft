@@ -296,12 +296,13 @@ fn test_ipc_server_and_client_dispatch_protocol_e2e() {
     let presets = Arc::new(std::sync::Mutex::new(PresetRegistry::default()));
     let handler = Arc::new(EngineIpcHandler::new(queue.clone(), presets));
 
-    let addr = "127.0.0.1:18999";
-    let mut server = IpcServer::bind_tcp(addr, handler).expect("bind tcp");
+    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let mut server = IpcServer::bind_tcp_with_token("127.0.0.1:0", TEST_TOKEN, handler).expect("bind tcp");
+    let addr = server.local_addr().expect("local addr").to_string();
     assert!(server.is_running());
 
     // Connect IPC client
-    let client = DispatchClient::connect_tcp(addr);
+    let client = DispatchClient::connect_tcp(addr).with_token(TEST_TOKEN);
 
     // Call queue.list (initially empty)
     let list = client.list_jobs().expect("list jobs via ipc");

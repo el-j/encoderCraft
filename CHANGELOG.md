@@ -4,6 +4,38 @@ All notable changes to `encoderCraft` are documented here. The project adheres t
 
 ---
 
+## [0.1.0-beta.4] - 2026-12-31
+
+Beta 4 closes all 12 audit findings (`#442`–`#453`) plus follow-up hardening: tightened MCP and TCP daemon security, bounded file I/O, broadcast-conformant MPEG-TS muxing, native InDesign (`.indd`) decoding via `craft-indd`, `craft-color` / `craft-color-transform` migration, honest hardware and UI reporting, AccessKit semantics, theme-token cleanup, and expanded CI/fuzz gates.
+
+### Security & Resource Containment
+
+- **MCP Sandbox Hardening (#455):** Closed `AutomationRoots` escapes for relative paths, symlink/key traversal, root-equality edge cases, and config path handling.
+- **TCP Daemon Authentication & Limits (#457):** Required authentication on the TCP daemon, enforced loopback-only binding, and bounded concurrent connections.
+- **Bounded File Reads (#461):** Enforced read ceilings across pipeline and UI loaders to prevent OOM on oversized or malformed inputs.
+
+### Media Pipeline, Codecs & Format Fidelity
+
+- **Native InDesign (`.indd`) Decoding (#468):** Added native binary `.indd` decoding via pinned `craft-indd` (`storytold/indd-utils`, `MIT OR Apache-2.0`).
+- **Color Transform Migration (#469):** Migrated `crates/pipeline/src/transform.rs` from `filmcraft-color` to `craft-color` and `craft-color-transform` (ITU-R BT.2408 EETF tone mapping).
+- **Stub Replacement & Honest Errors (#463):** Replaced stub decoders and writers across pipeline and `spatial-io` with `craft-libs` implementations and honest `Unsupported` errors.
+- **Broadcast-Conformant MPEG-TS Muxing (#459):** Added in-band SPS/PPS, ADTS audio headers, and a 90 kHz PCR/PTS/DTS clock for standards-compliant transport streams.
+- **Honest Hardware Acceleration Reporting (#458):** Reported unimplemented hardware acceleration backends accurately across platform, CLI, and UI surfaces.
+
+### Queue, Watch Folders, UI & Accessibility
+
+- **Watch Folders & Crash Recovery (#460):** Prevented watch-folder re-ingest and accidental overwrites, added disk collision checks, and surfaced crash recovery state.
+- **Command Registry Routing & Test Isolation (#462):** Routed remaining UI state mutations through `CommandRegistry` and isolated single-instance Unix socket tests.
+- **UI Honesty, Async Preview I/O & `chrono` Dates (#464):** Disabled unwired preview audio and publish controls, moved preview I/O off the UI thread, and migrated calendar dates to `chrono`.
+- **Accessibility, Theme Tokens & Icons (#465):** Added AccessKit semantics, migrated hardcoded `Color32` literals to theme tokens, and replaced emoji glyphs with `Pen16` vector icons.
+
+### CI, Fuzzing & Maintenance
+
+- **Toolchain & Dependency Updates (#454, #456):** Resolved Rust 1.101 clippy lints and `oxideav` fuzz dependency conflict, and landed grouped dependency updates.
+- **New CI Gates & Fuzz Targets (#466, #467):** Added `assets`, `brands`, and `wasm` gates to `cargo xtask ci`, added 7 new M30–M52 and MCP fuzz targets, reconciled docs, and wired all new fuzz targets into `.github/workflows/nightly-robustness.yml`.
+
+---
+
 ## [0.1.0-beta.3] - 2026-12-22
 
 Beta 3 aligns `encoderCraft` with the Craft suite platform upgrades (`storytold/craft-libs`, `craft-i18n`, `craft-menu`, `craft-settings`, `craft-dialogs`, `craft-update`, `craft-scopes`), adds full automation and multi-instance desktop integration, hardens shared-memory safety, and speeds up CI and test execution.

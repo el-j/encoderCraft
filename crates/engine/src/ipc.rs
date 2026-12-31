@@ -96,6 +96,7 @@ impl IpcHandler for EngineIpcHandler {
                     Err(e) => return IpcResponse::error(req.id, format!("invalid job spec: {e}")),
                 };
                 let policy = spec.start_policy;
+                let hw_warning = spec.targets.iter().any(|t| t.hardware_acceleration) && !encodercraft_platform::has_hardware_encoder();
                 match self.queue_mgr.submit_job(spec) {
                     Ok(id) => {
                         match policy {
@@ -108,7 +109,17 @@ impl IpcHandler for EngineIpcHandler {
                                 }
                             }
                         }
-                        IpcResponse::success(req.id, json!(id))
+                        if hw_warning {
+                            IpcResponse::success(
+                                req.id,
+                                json!({
+                                    "jobId": id,
+                                    "warnings": ["Hardware acceleration is not available in this build; encoding will use pure-Rust CPU software codecs unless an enabled external codec provider handles the target."]
+                                }),
+                            )
+                        } else {
+                            IpcResponse::success(req.id, json!(id))
+                        }
                     }
                     Err(e) => IpcResponse::error(req.id, e.to_string()),
                 }

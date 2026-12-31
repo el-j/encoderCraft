@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub fn open_universal_media_reader(path: &Path) -> Result<MediaReader, EncoderError> {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "document".to_string());
-    let bytes = std::fs::read(path).map_err(|e| EncoderError::Io(format!("{}: {e}", path.display())))?;
+    let bytes = encodercraft_core::read_file_bounded(path, encodercraft_core::MAX_DOCUMENT_OR_PROJECT_BYTES)?;
 
     match ext.as_str() {
         "pdf" => {
@@ -29,7 +29,7 @@ pub fn open_universal_media_reader(path: &Path) -> Result<MediaReader, EncoderEr
             MediaReader::from_frames(frames, name, "PDF".into())
         }
         "docx" | "epub" | "pptx" | "md" | "markdown" | "html" | "htm" | "txt" | "idml" => {
-            let text_res = std::fs::read_to_string(path);
+            let text_res = std::str::from_utf8(&bytes);
             let canvas = match ext.as_str() {
                 "docx" => DocumentCanvas::from_docx_bytes(&bytes)?,
                 "epub" => DocumentCanvas::from_epub_bytes(&bytes)?,
@@ -64,7 +64,7 @@ pub fn open_universal_media_reader(path: &Path) -> Result<MediaReader, EncoderEr
             MediaReader::from_frames(vec![(w, h, rgba)], name, ext.to_ascii_uppercase())
         }
         "svg" | "eps" | "wmf" | "ai" | "vectorcraft" => {
-            let text_res = std::fs::read_to_string(path);
+            let text_res = std::str::from_utf8(&bytes);
             let canvas = match ext.as_str() {
                 "eps" => encodercraft_image_codecs::vector::VectorCanvas::from_eps(text_res.as_deref().unwrap_or("")),
                 "wmf" => encodercraft_image_codecs::vector::VectorCanvas::from_wmf_bytes(&bytes),

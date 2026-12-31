@@ -607,14 +607,16 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
             // Compare split indicator line
             if state.preview_tab == PreviewTabMode::Compare {
                 let split_x = rect.min.x + rect.width() * state.compare_split_fraction;
-                painter
-                    .line_segment([egui::pos2(split_x, rect.min.y), egui::pos2(split_x, rect.max.y)], egui::Stroke::new(2.0, egui::Color32::WHITE));
+                painter.line_segment(
+                    [egui::pos2(split_x, rect.min.y), egui::pos2(split_x, rect.max.y)],
+                    egui::Stroke::new(2.0, tokens.canvas_overlay_line),
+                );
                 painter.text(
                     egui::pos2(rect.min.x + 6.0, rect.min.y + 6.0),
                     egui::Align2::LEFT_TOP,
                     tl!("SOURCE"),
                     egui::FontId::proportional(10.0),
-                    egui::Color32::WHITE,
+                    tokens.canvas_overlay_line,
                 );
                 painter.text(
                     egui::pos2(rect.max.x - 6.0, rect.min.y + 6.0),
@@ -653,7 +655,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                 );
 
                 if crop_rect.is_positive() {
-                    let mask_color = egui::Color32::from_black_alpha(150);
+                    let mask_color = tokens.canvas_overlay_mask;
                     // Dim surrounding areas
                     painter.rect_filled(egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, crop_rect.min.y)), 0.0, mask_color);
                     painter.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.min.x, crop_rect.max.y), rect.max), 0.0, mask_color);
@@ -669,10 +671,10 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                     );
 
                     // Crop border
-                    painter.rect_stroke(crop_rect, 0.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
+                    painter.rect_stroke(crop_rect, 0.0, egui::Stroke::new(1.5, tokens.canvas_overlay_line), egui::StrokeKind::Inside);
 
                     // Rule of thirds grid
-                    let grid_stroke = egui::Stroke::new(0.5, egui::Color32::from_white_alpha(90));
+                    let grid_stroke = egui::Stroke::new(0.5, tokens.canvas_overlay_line.gamma_multiply(0.35));
                     let tw = crop_rect.width() / 3.0;
                     let th = crop_rect.height() / 3.0;
                     painter.line_segment(
@@ -723,7 +725,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[TIME-CODE OVERLAY]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(255, 200, 50),
+                        tokens.badge_timecode,
                     );
                     badge_y += 14.0;
                 }
@@ -733,7 +735,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[NAME OVERLAY]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(100, 220, 255),
+                        tokens.badge_name,
                     );
                     badge_y += 14.0;
                 }
@@ -743,7 +745,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[WATERMARK]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(200, 255, 100),
+                        tokens.badge_watermark,
                     );
                     badge_y += 14.0;
                 }
@@ -753,7 +755,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[VIDEO LIMITER]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(255, 120, 120),
+                        tokens.badge_limiter,
                     );
                     badge_y += 14.0;
                 }
@@ -763,7 +765,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[SDR CONFORM]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(200, 150, 255),
+                        tokens.badge_conform,
                     );
                 }
             }
@@ -1043,7 +1045,7 @@ fn render_settings_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut C
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical().id_salt("inspector_modal_tabs_scroll_area").auto_shrink([false; 2]).show(ui, |ui| match state.active_tab {
-        InspectorTab::Video => render_video_tab(ui, target, state),
+        InspectorTab::Video => render_video_tab(ui, target, state, tokens),
         InspectorTab::Composition => render_composition_tab(ui, &mut target.selection, &state.inventory),
         InspectorTab::Layout => render_layout_tab(ui, &mut target.selection, &state.inventory),
         InspectorTab::Cad => render_layers_tab(ui, tl!("CAD Layers"), &mut target.selection, &state.inventory),
@@ -1144,7 +1146,7 @@ fn render_layers_tab(ui: &mut Ui, title: &str, selection: &mut SourceSelection, 
     }
 }
 
-fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState) {
+fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState, tokens: &Tokens) {
     if target.container.media_kind().is_image()
         || matches!(
             target.container,
@@ -1204,7 +1206,7 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
 
     // Resolution Presets Shortcut
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tl!("Presets:")).small().color(egui::Color32::GRAY));
+        ui.label(RichText::new(tl!("Presets:")).small().color(tokens.text_dim));
         if ui.small_button(tl!("4K UHD (3840x2160)")).clicked() {
             target.custom_width = Some(3840);
             target.custom_height = Some(2160);
@@ -1516,7 +1518,24 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
     ui.separator();
 
     // Hardware Acceleration & Rendering options
-    ui.checkbox(&mut target.hardware_acceleration, tl!("Hardware Acceleration (VideoToolbox / NVENC / VA-API)"));
+    if encodercraft_platform::has_hardware_encoder() {
+        ui.checkbox(&mut target.hardware_acceleration, tl!("Hardware Acceleration (VideoToolbox / NVENC / VA-API)"));
+    } else if target.hardware_acceleration {
+        ui.checkbox(&mut target.hardware_acceleration, tl!("Hardware Acceleration (Unavailable — Pure-Rust CPU active)"));
+        ui.label(
+            RichText::new(tl!(
+                "Native hardware encoder bridge is not active in this build; this target will encode using pure-Rust CPU software codecs unless an enabled external codec provider claims it."
+            ))
+            .small()
+            .color(tokens.status_paused),
+        );
+    } else {
+        let mut unavailable = false;
+        ui.add_enabled(false, egui::Checkbox::new(&mut unavailable, tl!("Hardware Acceleration (Unavailable — Pure-Rust CPU active)")))
+            .on_hover_text(tl!(
+                "Native hardware encoder bridges (VideoToolbox / NVENC / VA-API / Media Foundation) are not yet included in this build; encoding uses pure-Rust CPU codecs unless an external codec provider handles the target."
+            ));
+    }
 }
 
 fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut InspectorState) {
@@ -1693,7 +1712,7 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
         ContainerType::Wave => {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tl!("WAV/BWF Format Options:")).small().color(egui::Color32::GRAY));
+                ui.label(RichText::new(tl!("WAV/BWF Format Options:")).small().weak());
                 let mut bext = true;
                 let mut rf64 = true;
                 ui.checkbox(&mut bext, tl!("Broadcast Wave Format (BEXT chunk)"))
@@ -2216,19 +2235,15 @@ fn render_publish_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspec
 
     ui.horizontal(|ui| {
         ui.label(tl!("Post-Encode Action:"));
-        egui::ComboBox::from_id_salt("inspector_post_action")
-            .selected_text(match state.post_encode_action.as_str() {
-                "None" => tl!("Do Nothing"),
-                "Reveal" => tl!("Reveal in File Manager"),
-                "Play" => tl!("Play in Default Media Player"),
-                other => tl!(other),
-            })
-            .show_ui(ui, |ui| {
+        ui.add_enabled_ui(false, |ui| {
+            egui::ComboBox::from_id_salt("inspector_post_action").selected_text(tl!("Do Nothing (not yet implemented)")).show_ui(ui, |ui| {
                 ui.selectable_value(&mut state.post_encode_action, "None".into(), tl!("Do Nothing"));
-                ui.selectable_value(&mut state.post_encode_action, "Reveal".into(), tl!("Reveal in File Manager"));
-                ui.selectable_value(&mut state.post_encode_action, "Play".into(), tl!("Play in Default Media Player"));
             });
+        })
+        .response
+        .on_disabled_hover_text(tl!("Post-encode actions are not yet persisted or executed automatically."));
     });
+    ui.label(RichText::new(tl!("Post-encode actions (Reveal / Play) are not yet persisted or executed after export.")).small().weak());
 }
 
 fn render_loudness_tab(ui: &mut Ui, target: &mut OutputTarget) {
@@ -2540,7 +2555,7 @@ mod tests {
         target.crop = Some(crop);
 
         egui::__run_test_ui(|ui| {
-            render_video_tab(ui, &mut target, &mut state);
+            render_video_tab(ui, &mut target, &mut state, &Tokens::dark());
         });
 
         assert!(target.crop.as_ref().is_some_and(|c| c.enabled && c.left == 50));

@@ -1,8 +1,8 @@
 # encoderCraft Roadmap
 
-> **Stage: Beta Release (v0.1.0-beta.3)** · **Target:** Adobe Media Encoder 2026 (v26.5.x)  
+> **Stage: Beta Release (v0.1.0-beta.4)** · **Target:** Adobe Media Encoder 2026 (v26.5.x)  
 > **Repository:** `github.com/el-j/encodercraft` (transferring to `github.com/storytold/encodercraft`)  
-> **Last reviewed:** 2026-12-10 · **Last updated:** 2026-12-10 · **Change:** Craft suite integration, i18n/RTL, control channel, single integration test binary per crate; preparing v0.1.0-beta.3  
+> **Last reviewed:** 2026-12-31 · **Last updated:** 2026-12-31 · **Change:** Audit hardening (#442–#453), nightly fuzz wiring (#467), native `.indd` via `craft-indd` (#468), `craft-color` migration (#469); preparing v0.1.0-beta.4  
 
 Progress toward full feature parity with Adobe Media Encoder—and universal multi-media superiority across the ArtCraft ecosystem. This page is the executive summary; detailed specifications are maintained in:
 - [docs/architecture.md](docs/architecture.md) (system architecture and layer boundaries)
@@ -21,10 +21,10 @@ Progress toward full feature parity with Adobe Media Encoder—and universal mul
 
 | Metric | Target Value | Current Value | Method & Calibration |
 |---|---|---|---|
-| **Feature Breadth** | **100%** | **100% (Parity Verified)** | Parity comparison against Adobe Media Encoder 2026 feature dump. |
-| **Ready for Real Work** | **95%** | **100% (Production Ready)** | End-to-end reliability for production encoding queues. |
-| **Mainstream Practitioner** | **95%** | **100% (Production Ready)** | Standard video/audio batch workflows (YouTube, ProRes, social, podcasts). |
-| **Essentials User** | **95%** | **100% (Production Ready)** | Single file drag-and-drop, preset pick, encode to MP4. |
+| **Feature Breadth** | **100%** | **Beta (Active Hardening)** | Core transcoding, batch queue, watch folders, IPC, and MCP implemented; hardware acceleration, `.dwg` (awaiting isolated worker process), `.abc` write, binary `.fbx` write, Preview audio playback, and Publish post-encode actions remain explicitly unsupported/disabled. |
+| **Ready for Real Work** | **95%** | **Beta (Hardened Software Pipeline)** | Software transcoding, MPEG-TS conformance, watch-folder crash recovery, MCP sandboxing, and IPC auth verified. |
+| **Mainstream Practitioner** | **95%** | **Beta (Core Workflows Verified)** | Standard video/audio batch workflows (YouTube, ProRes, social, podcasts). Preview audio playback and Publish post-encode actions remain open. |
+| **Essentials User** | **95%** | **Beta (Verified)** | Single file drag-and-drop, preset pick, encode to MP4 (unsigned `aarch64` beta pre-releases; full signed multi-arch releases run on `refs/heads/release` with signing secrets in `storytold/craft-common-actions`). |
 | **Automated Tests** | **>80 tests** | **>300 passed** | Unit, fuzz, layout, and integration tests across L0-L7. |
 | **Workspace Crates** | **18 crates** | 22 verified | Strictly layered L0 to L7 workspace architecture. |
 | **Sibling Codec Reuse** | **100% Native** | Sibling IPC Ingestion | Reusing filmcraft, effectcraft, soundcraft, craft-libs. |
@@ -113,7 +113,7 @@ Progress toward full feature parity with Adobe Media Encoder—and universal mul
   - Built automated benchmarking & stress test harness (`xtask/src/bench.rs` via `cargo xtask bench`) profiling FPS and realtime multipliers across encoders, DSP, LUTs, and captions.
   - Verified 100% layer compliance and test suite (117 automated unit, fuzz, and integration tests passing under `cargo xtask ci`).
 - [x] **M9: Hardware Acceleration Bridge, Multichannel Stems & XMP Metadata (2026-11-02)**
-  - Implemented `crates/platform` under ADR 0001 (`docs/adr-0001-hardware-acceleration.md`) isolating hardware acceleration (VideoToolbox, NVENC, VA-API, AMF, Windows Media Foundation) with fail-safe pure-Rust software fallbacks.
+  - Scaffolded `crates/platform` quarantine layer under ADR 0001 (`docs/adr-0001-hardware-acceleration.md`); native VideoToolbox/NVENC/VA-API/AMF/Media Foundation encoder bridges are not yet active in shipped builds (pure-Rust CPU software encoding runs today, with external codec provider extensibility under ADR 0002).
   - Implemented Multichannel Audio Stem Export (`crates/pipeline/src/pipeline.rs`): supports discrete mono channel splitting (`_Stem_L.wav`, `_Stem_R.wav`) and stereo pair splitting (`_Stems_Ch1-2.wav`) with EBU Tech 3285 BWF headers.
   - Implemented Standardized Dublin Core / Adobe XMP Metadata generation (`crates/core/src/metadata.rs`): XML/RDF packet generation, MP4/MOV UUID box embedding (`be7acfcb-97a9-42e8-9c71-999491e3afac`), BWF `axml` chunk embedding, and sidecar `.xmp` file export.
   - Enhanced egui Export Settings Inspector: added hardware acceleration toggle, multichannel audio stems selector, and full XMP Dublin Core metadata editor with sidecar options.
@@ -218,11 +218,11 @@ Alpha 1 shipped with real defects; they are tracked as issues #6–#51 under epi
 Tracked under Epic [#69](https://github.com/el-j/encoderCraft/issues/69) in [Milestone 8](https://github.com/el-j/encoderCraft/milestone/8).
 
 - [x] **M30.1: Core & Demux Sniffer (#70)** – Universal `ContainerType` and `MediaStreamKind` variants for Adobe formats (`INDD`, `PSD`, `PSB`, `AEP`, `AI`, `PRPROJ`, `SESX`), CAD formats (`DXF`, `DWG`, `HPGL`), and native ArtCraft formats (`.designcraft`, `.photocraft`, `.vectorcraft`, `.effectcraft`, `.filmcraft`, `.soundcraft`, `.cadcraft`, `.anicraft`); magic-byte sniffing and `ContainerType::valid_conversion_targets` smart matrix.
-- [x] **M30.2: CAD & Technical Drafting (#71)** – AutoCAD DXF/DWG and HPGL plotter ingest and conversion via `cadcraft` (DXF ASCII & binary, DWG headers, HPGL/PLT, `.cadcraft`, SVG and blueprint PDF).
-- [x] **M30.3: Prepress & Publication (#72)** – InDesign INDD/IDML and DesignCraft conversion via `designcraft` & `indd-utils` (ObjectStreams database unpacker, IDML package, `.designcraft`, EPUB 3, and PDF/X-4 with OutputIntents).
+- [x] **M30.2: CAD & Technical Drafting (#71)** – AutoCAD DXF (ASCII & binary via `craft-dxf`) and HPGL/PLT plotter ingest/conversion, `.cadcraft`, SVG, and blueprint PDF. *(Note: binary `.dwg` decode returns `UnsupportedCodec` until `craft-dwg`/`acadrust` integration is approved.)*
+- [x] **M30.3: Prepress & Publication (#72)** – InDesign `.indd` (via `craft-indd` → IDML) and IDML package read/write via `craft-idml`, `.designcraft`, EPUB 3, and PDF/X-4 with OutputIntents.
 - [x] **M30.4: Layered Graphics & Photography (#73)** – Photoshop PSD/PSB and PhotoCraft conversion via `photocraft` (layer trees, blend modes, masks, `.photocraft` container, PSB large documents, and multi-part OpenEXR).
 - [x] **M30.5: Vector Graphics & Illustration (#74)** – Illustrator AI and VectorCraft conversion via `vectorcraft` (clean-room dual-stream PDF/AI reader/writer, `VectorCanvas` IR, multi-artboards, `.vectorcraft` binary container, SVG 2.0, PostScript EPS, text-to-outlines, and AutoCAD DXF interop).
-- [x] **M30.6: Motion Graphics & NLE Timeline (#75)** – After Effects AEP and Premiere PRPROJ conversion via `effectcraft` & `filmcraft` (RIFX parser, bounded decompression bomb defense, `.effectcraft` container, W3C Lottie JSON, `.filmcraft` container, Final Cut Pro XML, and OpenTimelineIO).
+- [x] **M30.6: Motion Graphics & NLE Timeline (#75)** – After Effects AEP (via `craft-aep`) and Premiere PRPROJ conversion (`.effectcraft` container, W3C Lottie JSON, `.filmcraft` container, Final Cut Pro XML, and OpenTimelineIO). *(No synthetic fallback compositions/layers on unreadable AEP files.)*
 - [x] **M30.7: Audio DAW & Multitrack (#76)** – Audition SESX and SoundCraft conversion: clean-room `.sesx`/`.soundcraft` parsers, `DawSession` IR, BWF master with iXML, stems and R128 loudness; hardened against hostile input; real clip decode, resample, gain/pan/declick mixing via `soundcraft-dsp`, WAV/FLAC/AIFF/`.sesx`/`.soundcraft` outputs, CLI `encode mix.sesx -o out.wav --stems`.
 - [x] **M30.8: UI Inspector & Headless CLI (#77)** – `encodercraft convert <input> --to <format>` with source/target validation; inspector destination filtering by source container; domain-aware tabs (Composition, Layout, CAD, Layers) driven by a source inventory; `--sequence`, `--pages` and `--layers` selection honoured by the pipeline (multi-sequence prproj/filmcraft/effectcraft/AEP, per-page PDF/X-4 output, CAD and layered-image layer filtering); `probe` lists sequences, pages and layers.
 
@@ -234,7 +234,7 @@ Tracked under Milestone [M31 - UI Density, Spacing & Layout Parity](https://gith
 - [x] **M31.2: Reference Queue Toolbar, Footer & Aligned Grid (#133, #134, PR #152)** – Pinned AME-style single-row icon action toolbar on top; relocated Auto Shutdown, Renderer selector, and Overall Progress bar to the queue footer; implemented `QueueColumnWidths` for strict vertical column alignment.
 - [x] **M31.3: Preset Browser Tree Hierarchy & Search (#135, PR #153)** – Expandable tree hierarchy for System and User preset groups; full-width search bar; human-readable format and codec display names (`H.264 / AVC`, `Apple ProRes`, etc.).
 - [x] **M31.4: Media Browser Reference Directory Tree & Zoom (#136, PR #154)** – Left collapsible location sidebar (Favorites, Local Storage, Volumes); strict table column alignment (`MediaBrowserColumnWidths`); bottom status bar with item count and thumbnail zoom slider.
-- [x] **M31.5: Hardware Renderer Auto-Detection (#137, PR #155)** – Runtime hardware GPU/encoder discovery via platform crate (`available_renderers()`); interactive selector in queue footer with persistence.
+- [x] **M31.5: Hardware Renderer Auto-Detection (#137, PR #155)** – Platform renderer discovery hook (`available_renderers()`) and queue-footer selector with persistence. Currently reports `Pure-Rust Software (CPU)` honestly until native hardware encoder bridges land under ADR 0001 (#445).
 - [x] **M31.6: Visual Regression Metrics Harness (#138)** – Headless layout assertion tests verifying panel insets, row heights, and table column boundary alignments (`test_layout_metrics.rs`).
 - [x] **M31.7: Parity Honesty Audit & Calibration (#150)** – Calibrated `target-app-parity.md` with explicit verified/partial statuses, reference UI pixel measurements, and tracking links across Milestones 31–34.
 
@@ -309,7 +309,7 @@ Tracked under Milestone [M39 - Ecosystem Codec Harvest: Audio, Cinema, GPU, 3D &
 - [x] **M39.2: Apple Core Audio Format (.caf) & Standalone Ogg Opus (.opus) (#184)** – 64-bit Apple CAF writer from `soundcraft-audio-io` and RFC 7845 standalone Ogg Opus container multiplexer.
 - [x] **M39.3: GPU DirectDraw Surface (DDS), SMPTE DPX & JPEG XL (#185)** – Integrate `photocraft-codecs` for GPU textures (BC1–BC7/BC6H HDR), SMPTE 268M DPX film scans, and JPEG XL (.jxl).
 - [x] **M39.4: Deep OpenEXR, Radiance HDR, DICOM & FITS (#186)** – Deep OpenEXR with Cryptomatte, Radiance HDR (.hdr), medical DICOM (.dcm), and astronomical FITS (.fits).
-- [x] **M39.5: Autodesk FBX, Alembic (.abc) & Collada (.dae) 3D Interchange (#187)** – 3D mesh import/export from `texturecraft-formats` for FBX, Alembic Ogawa, Collada DAE, binary USDC, and 3D Gaussian Splats (.splat).
+- [x] **M39.5: Autodesk FBX, Alembic (.abc) & Collada (.dae) 3D Interchange (#187)** – Binary USDC Crate 0.8.0 read/write (`craft-usd`), FBX ASCII+binary read (`craft-mesh`) and ASCII FBX 7.4 write, Alembic Ogawa read (`craft-mesh`), Collada DAE, and 3D Gaussian Splats (.splat). *(Note: binary FBX write, Alembic `.abc` write, and HDF5 Alembic read return `UnsupportedCodec`.)*
 - [x] **M39.6: EPUB 3 Publications, PowerPoint PPTX & Lottie Animations (#188)** – Standards-compliant EPUB 3 packages, PowerPoint slide decks, Lottie vector animation JSON, and Windows Metafile (.wmf) exports.
 
 ## Milestone 40: Advanced Broadcast, Color & Delivery Paradigms (Novel Formats)

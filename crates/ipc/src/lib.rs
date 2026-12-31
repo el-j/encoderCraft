@@ -7,4 +7,4 @@
 
 pub mod server;
 
-pub use server::{IpcHandler, IpcServer};
+pub use server::{IpcHandler, IpcServer, MAX_IPC_CONNECTIONS};

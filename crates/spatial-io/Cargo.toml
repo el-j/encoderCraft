@@ -11,6 +11,9 @@ workspace = true
 
 [dependencies]
 encodercraft-core = { workspace = true }
+craft-dxf = { workspace = true }
+craft-mesh = { workspace = true }
+craft-usd = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

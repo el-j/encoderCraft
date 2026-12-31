@@ -27,7 +27,7 @@ jobs:
 
   libfuzzer:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/encodercraft-corpus"
-          for target in demux_probe media_decode image_decode audio_decode preset_json queue_journal ipc_message; do
+          for target in demux_probe media_decode image_decode audio_decode preset_json queue_journal ipc_message cad_parse document_parse layered_image_parse spatial_3d_parse captions_and_lut_parse project_parse mcp_roots; do
             corpus="$root/$target"
             mkdir -p "$corpus"
             case "$target" in
@@ -69,6 +69,16 @@ jobs:
               preset_json) printf '[]' > "$corpus/empty-array.json" ;;
               queue_journal) printf '{"version":1,"active_parallelism":1,"jobs":[]}' > "$corpus/empty-journal.json" ;;
               ipc_message) printf '{"id":1,"method":"app.ping","params":{}}' > "$corpus/ping.json" ;;
+              cad_parse) printf '0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n' > "$corpus/line.dxf" ;;
+              document_parse) printf '# Title\n\nHello world.\n' > "$corpus/doc.md" ;;
+              layered_image_parse) printf '8BPS\0\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\x08\0\x03' > "$corpus/tiny.psd" ;;
+              spatial_3d_parse) printf 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n' > "$corpus/tri.obj" ;;
+              captions_and_lut_parse)
+                printf '1\n00:00:00,000 --> 00:00:01,000\nHello\n' > "$corpus/cue.srt"
+                printf 'LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n' > "$corpus/id.cube"
+                ;;
+              project_parse) printf '<?xml version="1.0" encoding="UTF-8"?><PremiereData Version="3"/>' > "$corpus/empty.prproj" ;;
+              mcp_roots) printf '{"sourcePath":"clip.mp4","outputPath":"out.mp4"}' > "$corpus/submit.json" ;;
             esac
             cargo fuzz run "$target" "$corpus" -- \
               -max_total_time=30 -max_len=16777216 -rss_limit_mb=2048 -timeout=15
