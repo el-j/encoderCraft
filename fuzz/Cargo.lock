@@ -1255,7 +1255,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "encodercraft-audio-dsp"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "audio2mp3-core",
  "craft-audio",
@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-color"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-cms",
  "craft-gainmap",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-core"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-demux"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "bytemuck",
  "craft-media",
@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-dispatch"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-control-protocol",
  "craft-ipc",
@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-engine"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-settings",
  "encodercraft-color",
@@ -1371,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-geom"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "serde",
  "thiserror",
@@ -1379,7 +1379,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-image-codecs"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-image-codecs",
  "encodercraft-color",
@@ -1393,7 +1393,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-ipc"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-jsonrpc",
  "encodercraft-core",
@@ -1406,7 +1406,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-mcp"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-control-protocol",
  "craft-mcp-server",
@@ -1422,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-muxers"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-media",
  "encodercraft-color",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-pipeline"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "chrono",
  "craft-aaf",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-platform"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "encodercraft-color",
  "encodercraft-core",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-presets"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "encodercraft-color",
  "encodercraft-core",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-shared-stream"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "encodercraft-core",
  "iceoryx2",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-source"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-image-codecs",
  "craft-time",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-spatial-io"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-dxf",
  "craft-mesh",
@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-video-codecs"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "craft-video",
  "encodercraft-color",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "encodercraft-watch"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 dependencies = [
  "chrono",
  "encodercraft-core",

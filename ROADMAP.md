@@ -1,8 +1,8 @@
 # encoderCraft Roadmap
 
-> **Stage: Beta Release (v0.1.0-beta.3)** · **Target:** Adobe Media Encoder 2026 (v26.5.x)  
+> **Stage: Beta Release (v0.1.0-beta.4)** · **Target:** Adobe Media Encoder 2026 (v26.5.x)  
 > **Repository:** `github.com/el-j/encodercraft` (transferring to `github.com/storytold/encodercraft`)  
-> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** Full rock-solid audit (#442–#453): MCP sandbox, IPC auth, MPEG-TS conformance, watch-folder ledger, bounded I/O, craft-libs format decoders, UI honesty/async I/O/a11y, xtask gates, fuzz targets  
+> **Last reviewed:** 2026-12-31 · **Last updated:** 2026-12-31 · **Change:** Audit hardening (#442–#453), nightly fuzz wiring (#467), native `.indd` via `craft-indd` (#468), `craft-color` migration (#469); preparing v0.1.0-beta.4  
 
 Progress toward full feature parity with Adobe Media Encoder—and universal multi-media superiority across the ArtCraft ecosystem. This page is the executive summary; detailed specifications are maintained in:
 - [docs/architecture.md](docs/architecture.md) (system architecture and layer boundaries)
