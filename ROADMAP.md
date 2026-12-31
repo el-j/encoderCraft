@@ -2,7 +2,7 @@
 
 > **Stage: Beta Release (v0.1.0-beta.3)** · **Target:** Adobe Media Encoder 2026 (v26.5.x)  
 > **Repository:** `github.com/el-j/encodercraft` (transferring to `github.com/storytold/encodercraft`)  
-> **Last reviewed:** 2026-12-10 · **Last updated:** 2026-12-10 · **Change:** Craft suite integration, i18n/RTL, control channel, single integration test binary per crate; preparing v0.1.0-beta.3  
+> **Last reviewed:** 2026-12-30 · **Last updated:** 2026-12-30 · **Change:** Full rock-solid audit (#442–#453): MCP sandbox, IPC auth, MPEG-TS conformance, watch-folder ledger, bounded I/O, craft-libs format decoders, UI honesty/async I/O/a11y, xtask gates, fuzz targets  
 
 Progress toward full feature parity with Adobe Media Encoder—and universal multi-media superiority across the ArtCraft ecosystem. This page is the executive summary; detailed specifications are maintained in:
 - [docs/architecture.md](docs/architecture.md) (system architecture and layer boundaries)
@@ -21,10 +21,10 @@ Progress toward full feature parity with Adobe Media Encoder—and universal mul
 
 | Metric | Target Value | Current Value | Method & Calibration |
 |---|---|---|---|
-| **Feature Breadth** | **100%** | **100% (Parity Verified)** | Parity comparison against Adobe Media Encoder 2026 feature dump. |
-| **Ready for Real Work** | **95%** | **100% (Production Ready)** | End-to-end reliability for production encoding queues. |
-| **Mainstream Practitioner** | **95%** | **100% (Production Ready)** | Standard video/audio batch workflows (YouTube, ProRes, social, podcasts). |
-| **Essentials User** | **95%** | **100% (Production Ready)** | Single file drag-and-drop, preset pick, encode to MP4. |
+| **Feature Breadth** | **100%** | **Beta (Active Hardening)** | Core transcoding, batch queue, watch folders, IPC, and MCP implemented; hardware acceleration, `.indd`/`.dwg`/`.abc` write/binary `.fbx` write, Preview audio playback, and Publish post-encode actions remain explicitly unsupported/disabled. |
+| **Ready for Real Work** | **95%** | **Beta (Hardened Software Pipeline)** | Software transcoding, MPEG-TS conformance, watch-folder crash recovery, MCP sandboxing, and IPC auth verified. |
+| **Mainstream Practitioner** | **95%** | **Beta (Core Workflows Verified)** | Standard video/audio batch workflows (YouTube, ProRes, social, podcasts). Preview audio playback and Publish post-encode actions remain open. |
+| **Essentials User** | **95%** | **Beta (Verified)** | Single file drag-and-drop, preset pick, encode to MP4 (unsigned `aarch64` beta pre-releases; full signed multi-arch releases run on `refs/heads/release` with signing secrets in `storytold/craft-common-actions`). |
 | **Automated Tests** | **>80 tests** | **>300 passed** | Unit, fuzz, layout, and integration tests across L0-L7. |
 | **Workspace Crates** | **18 crates** | 22 verified | Strictly layered L0 to L7 workspace architecture. |
 | **Sibling Codec Reuse** | **100% Native** | Sibling IPC Ingestion | Reusing filmcraft, effectcraft, soundcraft, craft-libs. |

@@ -38,7 +38,7 @@ The repository is structured as a Cargo workspace with distinct architectural la
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
 │ L7: Applications                                                                 │
-│     apps/encodercraft (GUI)   apps/encodercraft-cli   apps/encodercraft-daemon   │
+│     apps/encodercraft (GUI)      apps/encodercraft-cli (CLI, MCP, daemon)        │
 ├──────────────────────────────────────────────────────────────────────────────────┤
 │ L6: Presentation & Agent Control                                                 │
 │     crates/ui-egui (egui panels)         crates/mcp (Model Context Protocol)     │
@@ -94,7 +94,6 @@ The repository is structured as a Cargo workspace with distinct architectural la
 | **L6** | `mcp` | `crates/mcp` | Model Context Protocol server exposing encoding tools to AI agents. |
 | **L7** | `encodercraft` | `apps/encodercraft` | Desktop application binary (eframe/wgpu runner). |
 | **L7** | `encodercraft-cli` | `apps/encodercraft-cli` | Headless CLI binary: `encode`, `queue`, `watch`, `presets`, `mcp`, `daemon`. |
-| **L7** | `encodercraft-daemon`| `apps/encodercraft-daemon`| Lightweight background service runner. |
 
 ### 2.3 Canonical Shared Codec Strategy (`craft-libs` as One True Source)
 

@@ -829,6 +829,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-mcp-server"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "craft-media"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=3509e578ce1c5aa2e133346212502dadf204711b#3509e578ce1c5aa2e133346212502dadf204711b"
@@ -1326,14 +1334,18 @@ name = "encodercraft-fuzz"
 version = "0.0.0"
 dependencies = [
  "encodercraft-audio-dsp",
+ "encodercraft-color",
  "encodercraft-core",
  "encodercraft-demux",
  "encodercraft-dispatch",
  "encodercraft-engine",
  "encodercraft-image-codecs",
  "encodercraft-ipc",
+ "encodercraft-mcp",
+ "encodercraft-pipeline",
  "encodercraft-presets",
  "encodercraft-source",
+ "encodercraft-spatial-io",
  "libfuzzer-sys",
  "serde_json",
  "tempfile",
@@ -1368,6 +1380,22 @@ dependencies = [
  "craft-jsonrpc",
  "encodercraft-core",
  "encodercraft-dispatch",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "encodercraft-mcp"
+version = "0.1.0-beta.3"
+dependencies = [
+ "craft-control-protocol",
+ "craft-mcp-server",
+ "encodercraft-core",
+ "encodercraft-demux",
+ "encodercraft-engine",
+ "encodercraft-presets",
  "log",
  "serde",
  "serde_json",
@@ -4865,7 +4893,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
