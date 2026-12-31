@@ -132,7 +132,7 @@
 |---|---|---|---|---|
 | **PDF Optimization & Linearization** | `.pdf` | Commercial document distribution | Downsamples embedded images, strips orphaned metadata, linearizes for Fast Web View. | `pdfcraft-optimize` |
 | **PDF to Editable Office / Web** | `.docx`, `.html`, `.md`, `.rtf` | Document reflow and conversion | Extracts layout, headings, paragraphs, and tables from PDF into Word, HTML5, or Markdown. | `pdfcraft-export` |
-| **InDesign Markup (IDML)** | `.idml` | Page layout exchange | Converts multi-page spreads, stories, and text between Craft and InDesign (`.indd` binary import is not enabled and returns `UnsupportedCodec`). | `craft-idml` |
+| **InDesign Markup (IDML / INDD)** | `.idml`, `.indd` | Page layout exchange | Converts multi-page spreads, stories, and text between Craft and InDesign (`.indd` binary files are converted to IDML via `craft-indd`). | `craft-indd`, `craft-idml` |
 | **EPUB 3** | `.epub` | Digital book publishing | Reflowable and fixed-layout EPUB packages with embedded fonts and CSS. | `designcraft-epub` |
 | **OpenXML Word** | `.docx` | Word processing documents | Generates formatted Microsoft Word files with styles and tables. | `wordcraft-docx` |
 | **OpenXML Presentation** | `.pptx` | Slideshows and pitch decks | Generates PowerPoint slides, vector graphics, and master layouts. | `deckcraft-pptx` |
