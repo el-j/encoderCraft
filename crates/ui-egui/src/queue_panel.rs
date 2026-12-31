@@ -535,30 +535,33 @@ pub fn candidate_containers_for_job(job: &QueuedJob) -> &'static [(ContainerType
 
 /// Renders a distinctive, color-coded essence chip indicating media type (Video, Audio, Image, 3D, Stitched).
 fn render_media_kind_chip(ui: &mut egui::Ui, job: &QueuedJob, tokens: &Tokens) {
-    let (tag, bg, fg, glyph) = match &job.spec.source {
-        encodercraft_core::SourceDescriptor::StitchedClips { .. } => ("SEQ", egui::Color32::from_rgb(180, 60, 180), egui::Color32::WHITE, "🎞"),
+    let (tag, bg, icon) = match &job.spec.source {
+        encodercraft_core::SourceDescriptor::StitchedClips { .. } => ("SEQ", tokens.media_sequence, icons::Icon::Sequence),
         encodercraft_core::SourceDescriptor::File { path, .. } => {
             let kind = encodercraft_demux::classify_stream_kind(path);
             if kind.is_audio_only() {
-                ("AUD", egui::Color32::from_rgb(35, 134, 54), egui::Color32::WHITE, "🎵")
+                ("AUD", tokens.media_audio, icons::Icon::Audio)
             } else if kind.is_image() {
-                ("IMG", egui::Color32::from_rgb(187, 128, 9), egui::Color32::WHITE, "🖼")
+                ("IMG", tokens.media_image, icons::Icon::Image)
             } else if kind.is_document() {
-                ("DOC", egui::Color32::from_rgb(137, 87, 229), egui::Color32::WHITE, "📄")
+                ("DOC", tokens.media_document, icons::Icon::Document)
             } else if kind.is_spatial_3d() {
-                ("3D", egui::Color32::from_rgb(41, 140, 150), egui::Color32::WHITE, "📦")
+                ("3D", tokens.media_spatial, icons::Icon::Spatial3D)
             } else {
-                ("VID", tokens.accent_primary, egui::Color32::WHITE, "🎬")
+                ("VID", tokens.media_video, icons::Icon::Film)
             }
         }
-        _ => ("VID", tokens.accent_primary, egui::Color32::WHITE, "🎬"),
+        _ => ("VID", tokens.media_video, icons::Icon::Film),
     };
+    let fg = tokens.media_badge_fg;
 
-    let chip_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(36.0, 15.0));
-    ui.allocate_exact_size(egui::vec2(36.0, 15.0), egui::Sense::hover());
-    ui.painter().rect_filled(chip_rect, 2.0, bg.gamma_multiply(0.25));
-    ui.painter().rect_stroke(chip_rect, 2.0, egui::Stroke::new(1.0, bg), egui::StrokeKind::Inside);
-    ui.painter().text(chip_rect.center(), egui::Align2::CENTER_CENTER, format!("{glyph} {tag}"), egui::FontId::proportional(8.5), fg);
+    let (chip_rect, resp) = ui.allocate_exact_size(egui::vec2(42.0, 15.0), egui::Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{tag} media")));
+    ui.painter().rect_filled(chip_rect, 2.0, bg);
+    let icon_rect = egui::Rect::from_min_size(chip_rect.min + egui::vec2(3.0, 2.0), egui::vec2(11.0, 11.0));
+    icons::paint(ui.painter(), icon_rect, icon, fg);
+    let text_pos = egui::pos2(icon_rect.max.x + 2.0, chip_rect.center().y);
+    ui.painter().text(text_pos, egui::Align2::LEFT_CENTER, tag, egui::FontId::proportional(8.5), fg);
 }
 
 /// Returns the default preset name for a given container format.
@@ -877,12 +880,13 @@ pub fn render_queue_panel(ui: &mut Ui, state: &mut QueuePanelState, ctx: QueuePa
 
     crate::theme::vertical(ui, |ui| {
         if let Some(message) = &state.status_message {
-            ui.label(RichText::new(message).small().color(tokens.status_failed));
+            let resp = ui.label(RichText::new(message).small().color(tokens.status_failed));
+            ui.ctx().accesskit_node_builder(resp.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
 
         let collisions = queue_mgr.find_output_path_collisions();
         if !collisions.is_empty() {
-            let warning = egui::Color32::from_rgb(232, 160, 48);
+            let warning = tokens.warning;
             egui::Frame::new().fill(tokens.bg_panel_darker).inner_margin(egui::vec2(tokens.panel_inset, 4.0)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     icons::icon_label(ui, icons::Icon::Info, 14.0, warning);
@@ -2109,26 +2113,7 @@ fn render_status_chip(ui: &mut Ui, status: &JobStatus, interrupted: bool, tokens
 
 fn render_client_origin_chip(ui: &mut Ui, client_app: &str, tokens: &Tokens) {
     if !client_app.is_empty() && client_app != "encoderCraft GUI" && client_app != "encoderCraft CLI" {
-        let chip_color = match client_app.to_lowercase().as_str() {
-            s if s.contains("film") => egui::Color32::from_rgb(99, 102, 241), // FilmCraft (Indigo)
-            s if s.contains("effect") => egui::Color32::from_rgb(168, 85, 247), // EffectCraft (Purple)
-            s if s.contains("sound") => egui::Color32::from_rgb(34, 197, 94), // SoundCraft (Emerald)
-            s if s.contains("photo") => egui::Color32::from_rgb(59, 130, 246), // PhotoCraft (Blue)
-            s if s.contains("vector") => egui::Color32::from_rgb(249, 115, 22), // VectorCraft (Orange)
-            s if s.contains("design") => egui::Color32::from_rgb(236, 72, 153), // DesignCraft (Magenta/Pink)
-            s if s.contains("pdf") => egui::Color32::from_rgb(239, 68, 68),   // PdfCraft (Crimson Red)
-            s if s.contains("fig") => egui::Color32::from_rgb(20, 184, 166),  // FigCraft (Teal)
-            s if s.contains("cad") => egui::Color32::from_rgb(6, 182, 212),   // CadCraft (Cyan)
-            s if s.contains("deck") => egui::Color32::from_rgb(245, 158, 11), // DeckCraft (Amber)
-            s if s.contains("solid") => egui::Color32::from_rgb(14, 165, 233), // SolidCraft (Sky Blue)
-            s if s.contains("word") => egui::Color32::from_rgb(37, 99, 235),  // WordCraft (Royal Blue)
-            s if s.contains("texture") => egui::Color32::from_rgb(217, 119, 6), // TextureCraft (Warm Ochre)
-            s if s.contains("material") => egui::Color32::from_rgb(180, 83, 9), // MaterialCraft (Copper Bronze)
-            s if s.contains("ani") => egui::Color32::from_rgb(244, 63, 94),   // AniCraft (Coral Rose)
-            s if s.contains("grid") => egui::Color32::from_rgb(16, 185, 129), // GridCraft (Mint Green)
-            s if s.contains("light") => egui::Color32::from_rgb(139, 92, 246), // LightCraft (Violet)
-            _ => tokens.text_dim,
-        };
+        let chip_color = tokens.app_accent(client_app);
         ui.label(RichText::new(format!("[{client_app}]")).small().color(chip_color));
     }
 }

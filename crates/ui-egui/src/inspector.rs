@@ -607,14 +607,16 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
             // Compare split indicator line
             if state.preview_tab == PreviewTabMode::Compare {
                 let split_x = rect.min.x + rect.width() * state.compare_split_fraction;
-                painter
-                    .line_segment([egui::pos2(split_x, rect.min.y), egui::pos2(split_x, rect.max.y)], egui::Stroke::new(2.0, egui::Color32::WHITE));
+                painter.line_segment(
+                    [egui::pos2(split_x, rect.min.y), egui::pos2(split_x, rect.max.y)],
+                    egui::Stroke::new(2.0, tokens.canvas_overlay_line),
+                );
                 painter.text(
                     egui::pos2(rect.min.x + 6.0, rect.min.y + 6.0),
                     egui::Align2::LEFT_TOP,
                     tl!("SOURCE"),
                     egui::FontId::proportional(10.0),
-                    egui::Color32::WHITE,
+                    tokens.canvas_overlay_line,
                 );
                 painter.text(
                     egui::pos2(rect.max.x - 6.0, rect.min.y + 6.0),
@@ -653,7 +655,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                 );
 
                 if crop_rect.is_positive() {
-                    let mask_color = egui::Color32::from_black_alpha(150);
+                    let mask_color = tokens.canvas_overlay_mask;
                     // Dim surrounding areas
                     painter.rect_filled(egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, crop_rect.min.y)), 0.0, mask_color);
                     painter.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.min.x, crop_rect.max.y), rect.max), 0.0, mask_color);
@@ -669,10 +671,10 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                     );
 
                     // Crop border
-                    painter.rect_stroke(crop_rect, 0.0, egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside);
+                    painter.rect_stroke(crop_rect, 0.0, egui::Stroke::new(1.5, tokens.canvas_overlay_line), egui::StrokeKind::Inside);
 
                     // Rule of thirds grid
-                    let grid_stroke = egui::Stroke::new(0.5, egui::Color32::from_white_alpha(90));
+                    let grid_stroke = egui::Stroke::new(0.5, tokens.canvas_overlay_line.gamma_multiply(0.35));
                     let tw = crop_rect.width() / 3.0;
                     let th = crop_rect.height() / 3.0;
                     painter.line_segment(
@@ -723,7 +725,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[TIME-CODE OVERLAY]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(255, 200, 50),
+                        tokens.badge_timecode,
                     );
                     badge_y += 14.0;
                 }
@@ -733,7 +735,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[NAME OVERLAY]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(100, 220, 255),
+                        tokens.badge_name,
                     );
                     badge_y += 14.0;
                 }
@@ -743,7 +745,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[WATERMARK]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(200, 255, 100),
+                        tokens.badge_watermark,
                     );
                     badge_y += 14.0;
                 }
@@ -753,7 +755,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[VIDEO LIMITER]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(255, 120, 120),
+                        tokens.badge_limiter,
                     );
                     badge_y += 14.0;
                 }
@@ -763,7 +765,7 @@ fn render_preview_section(ui: &mut Ui, state: &mut InspectorState, spec: &mut Cr
                         egui::Align2::LEFT_TOP,
                         tl!("[SDR CONFORM]"),
                         egui::FontId::monospace(9.0),
-                        egui::Color32::from_rgb(200, 150, 255),
+                        tokens.badge_conform,
                     );
                 }
             }
@@ -1204,7 +1206,7 @@ fn render_video_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
 
     // Resolution Presets Shortcut
     ui.horizontal(|ui| {
-        ui.label(RichText::new(tl!("Presets:")).small().color(egui::Color32::GRAY));
+        ui.label(RichText::new(tl!("Presets:")).small().color(tokens.text_dim));
         if ui.small_button(tl!("4K UHD (3840x2160)")).clicked() {
             target.custom_width = Some(3840);
             target.custom_height = Some(2160);
@@ -1710,7 +1712,7 @@ fn render_audio_tab(ui: &mut Ui, target: &mut OutputTarget, state: &mut Inspecto
         ContainerType::Wave => {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tl!("WAV/BWF Format Options:")).small().color(egui::Color32::GRAY));
+                ui.label(RichText::new(tl!("WAV/BWF Format Options:")).small().weak());
                 let mut bext = true;
                 let mut rf64 = true;
                 ui.checkbox(&mut bext, tl!("Broadcast Wave Format (BEXT chunk)"))

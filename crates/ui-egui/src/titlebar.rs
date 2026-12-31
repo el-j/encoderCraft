@@ -25,7 +25,6 @@ pub const BAR_HEIGHT: f32 = 30.0;
 /// Resize zone thickness along an edge, and the side of a corner zone.
 const EDGE: f32 = 5.0;
 const CORNER: f32 = 12.0;
-const CLOSE_RED: Color32 = Color32::from_rgb(232, 17, 35);
 
 /// Who draws the window frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,14 +122,14 @@ pub fn caption_buttons(ui: &mut Ui, tokens: &Tokens, bar: Rect) {
         let resp = ui.interact(r, ui.make_persistent_id(("titlebar-caption", i)), Sense::click());
         let close = caption == Caption::Close;
         let fill = match (resp.is_pointer_button_down_on(), resp.hovered()) {
-            (true, _) if close => CLOSE_RED.gamma_multiply(0.8),
-            (_, true) if close => CLOSE_RED,
+            (true, _) if close => tokens.close_danger.gamma_multiply(0.8),
+            (_, true) if close => tokens.close_danger,
             (true, _) => tokens.bg_surface_active,
             (_, true) => tokens.bg_surface_hover,
             _ => Color32::TRANSPARENT,
         };
         ui.painter().rect_filled(r, 0.0, fill);
-        let ink = if close && resp.hovered() { Color32::WHITE } else { tokens.icon };
+        let ink = if close && resp.hovered() { tokens.close_danger_ink } else { tokens.icon };
         paint_glyph(ui, caption, max, r.center(), Stroke::new(1.0, ink));
         let tip = match caption {
             Caption::Minimize => "Minimize",
@@ -138,6 +137,7 @@ pub fn caption_buttons(ui: &mut Ui, tokens: &Tokens, bar: Rect) {
             Caption::Maximize => "Maximize",
             Caption::Close => "Close",
         };
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
         if resp.on_hover_text(tip).clicked() {
             clicked = Some(caption);
         }
