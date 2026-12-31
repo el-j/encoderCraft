@@ -58,7 +58,7 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let path = entry.path();
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if matches!(name_str.as_ref(), ".git" | "target" | ".cargo" | "node_modules") {
+        if matches!(name_str.as_ref(), ".git" | "target" | ".cargo" | "node_modules" | "craft-fonts") {
             continue;
         }
         let ft = entry.file_type().map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
